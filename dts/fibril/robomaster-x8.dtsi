@@ -15,11 +15,14 @@
  * All eight are always defined, fitted or not. A motor that is not fitted
  * never reports, which reads as no feedback on its motor and no data on its
  * encoder; nothing waits for it and nothing else is affected. So a
- * deployment picks motors by naming them in its fibril,fcan-* node, never by
- * adding or removing them here.
+ * deployment picks motors by naming them in its fibril,fcan-* node, or by
+ * parameters through a fibril,fcan-devices node, never by adding or removing
+ * them here.
  *
- * Every ESC is a C620 at its full command range, 20 A. A deployment that fits a
- * C610 or lowers a limit overrides the one motor:
+ * Every ESC starts as a C620 at its full command range, 20 A. Under a
+ * fibril,fcan-devices node the Devices parameters set the model at start-up
+ * (doc/adr/0027). Elsewhere, a deployment that fits a C610 or lowers a limit
+ * overrides the one motor:
  *
  *     &rm_motor3 {
  *         model = "c610";
@@ -40,8 +43,8 @@
          * rotor encoder starts its position over. */
         feedback-timeout-ms = <100>;
 
-        /* duty-full-scale-ma on the md_motor node, not this limit, decides what
-         * a duty of 1.0 means. */
+        /* The motor's model in the Devices table, not this limit, decides
+         * what a duty of 1.0 means to MdMotor. */
         rm_motor1: motor@1 {
             compatible = "dji,robomaster-motor";
             reg = <1>;

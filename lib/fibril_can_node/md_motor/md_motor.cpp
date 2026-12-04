@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Motors closed around encoders on the board. Binds the schema's MdMotor
- * block type to the motor and encoder devices the devicetree pairs, one
- * instance per pair, and runs lib/motor_control for each of them in the tick.
+ * block type to the motor and encoder that each instance's motor and encoder
+ * parameters name in the device table, and runs lib/motor_control for each of
+ * them in the tick. The connection is settled once, by the configure handler
+ * (doc/adr/0027); a change to it takes a restart.
  *
  * Everything that touches a motor or an encoder happens in the tick. The
  * service and parameter handlers run on whichever thread drives fcan_poll,
@@ -30,6 +32,7 @@
 #include <motor_control/sensing.hpp>
 
 #include <fibril_can_node/adc_port.hpp>
+#include <fibril_can_node/device_table.hpp>
 #include <fibril_can_node/func.h>
 
 #include "schema_gen.hpp"
@@ -51,34 +54,15 @@ using trigger_cancel_resp = fcan_gen::mdmotor::trigger_cancel_resp;
 
 BUILD_ASSERT(
   DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
-  "exactly one enabled fibril,fcan-md-motor node; put every motor in its motors");
+  "exactly one enabled fibril,fcan-md-motor node");
 
-#define DEV_BY_IDX(node_id, prop, idx) DEVICE_DT_GET(DT_PHANDLE_BY_IDX(node_id, prop, idx))
+BUILD_ASSERT(
+  DT_HAS_COMPAT_STATUS_OKAY(fibril_fcan_devices),
+  "MdMotor finds its motors and encoders through a fibril,fcan-devices node");
 
-static const struct device * const motors[] = {
-  DT_INST_FOREACH_PROP_ELEM_SEP(0, motors, DEV_BY_IDX, (, ))
-};
+static constexpr uint8_t max_motors = fcan_gen::mdmotor::max_count;
 
-static const struct device * const encoders[] = {
-  DT_INST_FOREACH_PROP_ELEM_SEP(0, encoders, DEV_BY_IDX, (, ))
-};
-
-BUILD_ASSERT(ARRAY_SIZE(motors) == ARRAY_SIZE(encoders),
-             "fibril,fcan-md-motor pairs motors and encoders by position; the lists differ in length");
-BUILD_ASSERT(ARRAY_SIZE(motors) <= fcan_gen::mdmotor::max_count,
-             "more motors wired than CONFIG_FIBRIL_CAN_NODE_MD_MOTOR_MAX");
-
-#define MA_TO_A_BY_IDX(node_id, prop, idx) (DT_PROP_BY_IDX(node_id, prop, idx) / 1000.0F)
-
-/* The current, in A, a duty of 1.0 commands on each motor. */
-static constexpr float duty_full_scale_a[] = {
-  DT_INST_FOREACH_PROP_ELEM_SEP(0, duty_full_scale_ma, MA_TO_A_BY_IDX, (, ))
-};
-
-BUILD_ASSERT(ARRAY_SIZE(duty_full_scale_a) == ARRAY_SIZE(motors),
-             "fibril,fcan-md-motor needs one duty-full-scale-ma entry per motor");
-
-/* `adc/port` naming the motor's own index. */
+/* `adc/port` naming the motor's own port (watched_port()). */
 static constexpr uint8_t adc_port_own = 255;
 
 /* The current baseline only averages while the motor holds still: DUTY 0, and
@@ -136,9 +120,31 @@ struct requests
   uint32_t params_changed;
 };
 
+/* What the configure handler settled for one instance: the devices, and the
+ * parameters it read them from, to notice a later change. */
+struct connection
+{
+  const struct device * motor;
+  /* nullptr when the encoder is not connected: the instance takes DUTY only. */
+  const struct device * encoder;
+  /* The current, in A, a duty of 1.0 commands on the motor. */
+  float duty_full_scale_a;
+  bool encoder_invert;
+  uint8_t motor_kind;
+  uint8_t motor_id;
+  uint8_t encoder_kind;
+  uint8_t encoder_id;
+};
+
 struct motor_state
 {
   motor_control::MotorControl control;
+
+  /* Written once, by the configure handler, before `connected` under `lock`;
+   * read-only afterwards. */
+  struct connection conn;
+  /* Under `lock`. The tick leaves an instance alone until it is set. */
+  bool connected;
 
   struct requests req;
 
@@ -214,7 +220,7 @@ struct motor_state
   bool trigger_busy;
 };
 
-static struct motor_state states[ARRAY_SIZE(motors)];
+static struct motor_state states[max_motors];
 
 /* Guards the request blocks, the whole of what the poll thread writes. */
 static struct k_spinlock lock;
@@ -282,7 +288,8 @@ static motor_control::EncoderSample sample_encoder(uint8_t inst)
   struct encoder_feedback fb;
   const uint32_t needed = ENCODER_FEEDBACK_POSITION | ENCODER_FEEDBACK_VELOCITY;
 
-  if ((encoder_get_feedback(encoders[inst], &fb) != 0) || ((fb.valid_mask & needed) != needed)) {
+  if ((s->conn.encoder == nullptr) || (encoder_get_feedback(s->conn.encoder, &fb) != 0) ||
+      ((fb.valid_mask & needed) != needed)) {
     return {false, 0, 0.0F};
   }
 
@@ -296,7 +303,7 @@ static motor_control::EncoderSample sample_encoder(uint8_t inst)
     return {false, 0, 0.0F};
   }
 
-  const bool inverted = s->sign < 0.0F;
+  const bool inverted = (s->sign < 0.0F) != s->conn.encoder_invert;
 
   return {
     true,
@@ -318,15 +325,17 @@ static void reset_encoder_position(uint8_t inst, bool offset, float value)
     return;
   }
 
-  /* User units back to raw counts, undoing `invert` as the sample does. */
-  const int64_t counts = (int64_t)std::llround(value * s->sign / s->encoder_gain);
+  /* User units back to raw counts, undoing the flips as the sample does. */
+  const float flip = (s->conn.encoder_invert ? -1.0F : 1.0F) * s->sign;
+  const int64_t counts = (int64_t)std::llround(value * flip / s->encoder_gain);
+  const struct device * encoder = s->conn.encoder;
 
   if (!offset) {
-    ret = encoder_set_position(encoders[inst], counts);
+    ret = encoder_set_position(encoder, counts);
   } else {
-    ret = encoder_get_feedback(encoders[inst], &fb);
+    ret = encoder_get_feedback(encoder, &fb);
     if (ret == 0) {
-      ret = encoder_set_position(encoders[inst], fb.position - counts);
+      ret = encoder_set_position(encoder, fb.position - counts);
     }
   }
 
@@ -338,7 +347,19 @@ static void reset_encoder_position(uint8_t inst, bool offset, float value)
 /* `port` is the adc/port parameter. */
 static uint8_t watched_port(uint8_t inst, uint8_t port)
 {
-  return (port == adc_port_own) ? inst : port;
+  if (port != adc_port_own) {
+    return port;
+  }
+
+  /* CanMotorMbed numbered a RoboMaster's own port after its ESC ID, not after
+   * the instance (miniv4-adc: port N - 1 is the torque of ESC ID N). */
+  const struct connection & conn = states[inst].conn;
+
+  if ((conn.motor_kind == device_table::MOTOR_ROBOMASTER) && (conn.motor_id >= 1U)) {
+    return conn.motor_id - 1U;
+  }
+
+  return inst;
 }
 
 static void queue_trigger_reply(uint8_t inst, bool success, float position)
@@ -558,14 +579,15 @@ static void watch_command(uint8_t inst)
  */
 static void drive(uint8_t inst, float duty)
 {
-  float current = duty * states[inst].sign * duty_full_scale_a[inst];
+  const struct motor_state * s = &states[inst];
+  float current = duty * s->sign * s->conn.duty_full_scale_a;
 
   if (!std::isfinite(current)) {
     LOG_WRN_ONCE("motor %u: non-finite duty, output 0", inst);
     current = 0.0F;
   }
 
-  const int ret = motor_set_output(motors[inst], MOTOR_OUTPUT_MODE_CURRENT, current);
+  const int ret = motor_set_output(s->conn.motor, MOTOR_OUTPUT_MODE_CURRENT, current);
 
   if (ret != 0) {
     LOG_WRN_ONCE("motor %u: set_output failed (%d)", inst, ret);
@@ -600,7 +622,7 @@ static bool sample_current(uint8_t inst, float & current)
   const struct motor_state * s = &states[inst];
   struct motor_feedback fb;
 
-  if ((motor_get_feedback(motors[inst], &fb) != 0) ||
+  if ((motor_get_feedback(s->conn.motor, &fb) != 0) ||
       ((fb.valid_mask & MOTOR_FEEDBACK_CURRENT) == 0U) || !fb.online || fb.stale) {
     return false;
   }
@@ -810,8 +832,11 @@ static fcan_gen::svc_status reset_encoder(
   k_spinlock_key_t key;
 
   /* Refused here rather than dropped in the tick, so the reply says whether
-   * there was a position to move. The snapshot never blocks. */
-  if (encoder_get_feedback(encoders[inst], &fb) != 0) {
+   * there was a position to move. The snapshot never blocks. The connection
+   * is settled on this thread, so it cannot change under the check. */
+  const struct device * encoder = states[inst].conn.encoder;
+
+  if ((encoder == nullptr) || (encoder_get_feedback(encoder, &fb) != 0)) {
     LOG_WRN("motor %u: reset_encoder refused, no position yet", inst);
     resp.success = false;
     return FCAN_SVC_APP_ERROR;
@@ -933,25 +958,187 @@ static fcan_gen::svc_status reset_safety(uint8_t inst, reset_safety_resp & resp)
   return FCAN_SVC_OK;
 }
 
-static int md_motor_func_init(void)
+/* A reference that names nothing is not an error: the instance is unused. */
+static bool reference_given(uint8_t kind, uint8_t id)
 {
-  for (size_t i = 0; i < ARRAY_SIZE(motors); i++) {
-    if (!device_is_ready(motors[i])) {
-      LOG_ERR("motor %u: %s not ready", (unsigned)i, motors[i]->name);
-      return -ENODEV;
+  return (kind != device_table::none) || (id != device_table::none);
+}
+
+/* What one instance's parameters resolve to, before the checks that need every
+ * instance. */
+struct candidate
+{
+  struct connection conn;
+  /* The parameters name a motor. */
+  bool used;
+  /* They name it, or its encoder, wrongly; the instance's group stops. */
+  bool wrong;
+};
+
+static struct candidate resolve(uint8_t inst)
+{
+  const fcan_gen::mdmotor m(inst);
+  struct candidate c = {};
+
+  c.conn.motor_kind = m.param_motor__kind();
+  c.conn.motor_id = m.param_motor__id();
+  c.conn.encoder_kind = m.param_encoder__kind();
+  c.conn.encoder_id = m.param_encoder__id();
+  c.conn.encoder_invert = m.param_encoder__invert();
+
+  if (!reference_given(c.conn.motor_kind, c.conn.motor_id)) {
+    if (reference_given(c.conn.encoder_kind, c.conn.encoder_id)) {
+      LOG_ERR("motor %u: an encoder but no motor", inst);
+      c.wrong = true;
     }
-    if (!device_is_ready(encoders[i])) {
-      LOG_ERR("motor %u: encoder %s not ready", (unsigned)i, encoders[i]->name);
-      return -ENODEV;
+    return c;
+  }
+
+  c.used = true;
+
+  const device_table::motor motor = device_table::find_motor(c.conn.motor_kind, c.conn.motor_id);
+
+  c.conn.motor = motor.dev;
+  c.conn.duty_full_scale_a = motor.duty_full_scale_a;
+  if ((motor.dev == nullptr) || !device_is_ready(motor.dev)) {
+    LOG_ERR("motor %u: motor/kind %u, motor/id %u unusable", inst, c.conn.motor_kind,
+            c.conn.motor_id);
+    c.wrong = true;
+  }
+
+  if (reference_given(c.conn.encoder_kind, c.conn.encoder_id)) {
+    c.conn.encoder = device_table::find_encoder(c.conn.encoder_kind, c.conn.encoder_id);
+    if ((c.conn.encoder == nullptr) || !device_is_ready(c.conn.encoder)) {
+      LOG_ERR("motor %u: encoder/kind %u, encoder/id %u unusable", inst, c.conn.encoder_kind,
+              c.conn.encoder_id);
+      c.conn.encoder = nullptr;
+      c.wrong = true;
     }
   }
 
-  return 0;
+  return c;
+}
+
+/*
+ * Checks across instances (doc/adr/0027, decision 8): one motor driven by two
+ * instances stops both, and a wrong instance stops every instance that shares
+ * an encoder with it.
+ */
+static void check_groups(struct candidate * c, uint8_t count)
+{
+  for (uint8_t i = 0; i < count; i++) {
+    for (uint8_t j = i + 1U; j < count; j++) {
+      if (c[i].used && c[j].used && (c[i].conn.motor != nullptr) &&
+          (c[i].conn.motor == c[j].conn.motor)) {
+        LOG_ERR("motor %u and motor %u: the same motor", i, j);
+        c[i].wrong = true;
+        c[j].wrong = true;
+      }
+    }
+  }
+
+  /* Spreads along shared encoders; each pass reaches one more instance, so
+   * `count` passes reach them all. */
+  for (uint8_t pass = 0; pass < count; pass++) {
+    for (uint8_t i = 0; i < count; i++) {
+      for (uint8_t j = 0; j < count; j++) {
+        if (c[i].wrong && !c[j].wrong && (c[i].conn.encoder != nullptr) &&
+            (c[i].conn.encoder == c[j].conn.encoder)) {
+          LOG_ERR("motor %u: shares its encoder with motor %u, stopped with it", j, i);
+          c[j].wrong = true;
+        }
+      }
+    }
+  }
+}
+
+static void connect(uint8_t inst, const struct connection & conn)
+{
+  struct motor_state * s = &states[inst];
+
+  s->conn = conn;
+
+  /* The output is gated by the control core, which starts at DUTY 0, so the
+   * motor can be enabled from the start, as CanMotorMbed drove it. */
+  const int ret = motor_enable(conn.motor);
+
+  if (ret != 0) {
+    LOG_ERR("motor %u: enable failed (%d)", inst, ret);
+  }
+
+  k_spinlock_key_t key = k_spin_lock(&lock);
+
+  s->connected = true;
+  k_spin_unlock(&lock, key);
+
+  LOG_INF("motor %u: motor %u/%u, encoder %u/%u%s", inst, conn.motor_kind, conn.motor_id,
+          conn.encoder_kind, conn.encoder_id, (conn.encoder == nullptr) ? " (DUTY only)" : "");
+}
+
+/* Whether the parameters still say what connect() applied. */
+static bool connection_unchanged(uint8_t inst)
+{
+  const fcan_gen::mdmotor m(inst);
+  const struct connection & conn = states[inst].conn;
+
+  return (m.param_motor__kind() == conn.motor_kind) && (m.param_motor__id() == conn.motor_id) &&
+         (m.param_encoder__kind() == conn.encoder_kind) &&
+         (m.param_encoder__id() == conn.encoder_id) &&
+         (m.param_encoder__invert() == conn.encoder_invert) &&
+         device_table::motor_unchanged(conn.motor_kind, conn.motor_id) &&
+         device_table::encoder_unchanged(conn.encoder_kind, conn.encoder_id);
+}
+
+/*
+ * Called on every settling. The first applies the connection; a later one,
+ * after the master provisioned the node again, keeps it and disables every
+ * instance whose parameters have moved since, so ROS shows that the new
+ * values are not in effect.
+ */
+static void configure(uint8_t count, bool * enabled)
+{
+  static bool applied;
+
+  device_table::settle();
+
+  if (!applied) {
+    struct candidate c[max_motors];
+
+    applied = true;
+    for (uint8_t i = 0; i < count; i++) {
+      c[i] = resolve(i);
+    }
+    check_groups(c, count);
+    for (uint8_t i = 0; i < count; i++) {
+      if (c[i].used && !c[i].wrong) {
+        connect(i, c[i].conn);
+      }
+    }
+  }
+
+  for (uint8_t i = 0; i < count; i++) {
+    enabled[i] = states[i].connected && connection_unchanged(i);
+    if (states[i].connected && !enabled[i]) {
+      LOG_WRN("motor %u: connection changed, disabled until a restart", i);
+    }
+  }
+}
+
+/* Refuses a PARAM_SET that would move the settled connection. */
+static bool connection_param(fcan_gen::mdmotor::param_id param)
+{
+  using id = fcan_gen::mdmotor::param_id;
+
+  return (param == id::motor__kind) || (param == id::motor__id) || (param == id::encoder__kind) ||
+         (param == id::encoder__id) || (param == id::encoder__invert);
 }
 
 static int md_motor_func_start(void)
 {
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(motors); i++) {
+  fcan_gen::mdmotor::on_configure(
+    [](uint8_t count, bool * enabled) noexcept { configure(count, enabled); });
+
+  for (uint8_t i = 0; i < max_motors; i++) {
     fcan_gen::mdmotor m(i);
 
     m.on_reset_encoder(
@@ -977,16 +1164,16 @@ static int md_motor_func_start(void)
         return trigger_cancel(i, resp);
       });
     m.on_params_changed([i](uint32_t changed_mask) noexcept { params_changed(i, changed_mask); });
+    m.on_param_set_configured(
+      [i](fcan_gen::mdmotor::param_id param, const uint8_t *, uint8_t) noexcept {
+        if (connection_param(param)) {
+          LOG_WRN("motor %u: the connection changes only with a restart; PARAM_SET refused", i);
+          return false;
+        }
+        return true;
+      });
 
     apply_params(i);
-
-    /* The output is gated by the control core, which starts at DUTY 0, so the
-     * motor can be enabled from the start, as CanMotorMbed drove it. */
-    const int ret = motor_enable(motors[i]);
-
-    if (ret != 0) {
-      LOG_ERR("motor %u: enable failed (%d)", i, ret);
-    }
   }
 
   return 0;
@@ -1005,8 +1192,18 @@ static void md_motor_func_tick(void)
     LOG_WRN("master lost, every motor stopped until commanded again");
   }
 
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(motors); i++) {
+  for (uint8_t i = 0; i < max_motors; i++) {
     struct motor_state * s = &states[i];
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    const bool connected = s->connected;
+
+    k_spin_unlock(&lock, key);
+
+    /* An instance left disabled by a later settling still runs, so the stop
+     * on losing the master keeps holding its motor at DUTY 0. */
+    if (!connected) {
+      continue;
+    }
 
     /* Requests first, so new gains and a reset encoder are in effect for the
      * sample and the command this tick reads. */
@@ -1036,7 +1233,6 @@ static void md_motor_func_tick(void)
 FIBRIL_FCAN_FUNC_DEFINE(
   md_motor,
   .array = fcan_gen::mdmotor::block_array_index,
-  .count = (uint8_t)ARRAY_SIZE(motors),
-  .init = md_motor_func_init,
+  .count = max_motors,
   .start = md_motor_func_start,
   .tick = md_motor_func_tick);
