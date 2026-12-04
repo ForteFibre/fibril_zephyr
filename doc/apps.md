@@ -351,7 +351,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 
 ロータ角のカウントは減速前の 8192 counts/rev なので、`encoder/gain` に減速比を含める。
 
-#### 接続の param
+### 接続の param
 
 どのインスタンスがどのモータとエンコーダを使うかは、`MdMotor` の参照と、機器表（`Devices`、ns `devices`）の param で決める。
 判断の理由は [ADR 0025](adr/0025-runtime-device-connection.md) と [ADR 0027](adr/0027-device-table-and-references.md) にある。
