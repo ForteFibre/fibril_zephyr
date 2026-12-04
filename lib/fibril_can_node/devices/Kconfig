@@ -1,0 +1,11 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+config FIBRIL_CAN_NODE_DEVICES
+	bool
+	default y
+	depends on DT_HAS_FIBRIL_FCAN_DEVICES_ENABLED
+	help
+	  Compiled whenever the devicetree has a fibril,fcan-devices node, which
+	  is also what puts the Devices instance into the schema. Block types
+	  that refer to devices by kind and ID (MdMotor) need it.

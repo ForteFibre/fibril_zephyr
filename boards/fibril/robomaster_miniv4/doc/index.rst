@@ -126,14 +126,14 @@ USB のクロックは、ボードが動かしたままにしている HSI48 か
 モータ CAN（``fdcan2``、``fdcan3``）は hub に入れない（:doc:`/adr/0015-hub-joins-fibril-can-only`）。
 
 RS485 の設定例は :doc:`/drivers/amt21`、モータ CAN の使い方は :doc:`/drivers/robomaster` を参照する。
-``dts/fibril/robomaster_miniv4/amt21.dtsi`` が ``usart3`` を 2 Mbps の AMT21 バス（``amt21_bus``）にする。エンコーダはデプロイ snippet（``miniv4-md-amt4`` など）がアドレスとともに足す。
+``dts/fibril/robomaster_miniv4/amt21.dtsi`` が ``usart3`` を 2 Mbps の AMT21 バス（``amt21_bus``）にする。``miniv4-md`` snippet は、エンコーダを devicetree に書かず、AMT21 ドライバの実行時の枠に、起動時の param からアドレスを当てる（:doc:`/apps`）。
 
 エンコーダ入力のピン名は CanMotorMbed の ``PinNames.h`` に合わせてある。
 ボードの devicetree はこれらのノードを持たない。
 ``dts/fibril/robomaster_miniv4/qdec-enc0.dtsi``〜``qdec-enc5.dtsi`` が、表の割り当てで入力 1 本ずつの ``fibril,stm32-qdec`` を定義し、その timer を確保する（ラベルは ``enc0``〜``enc5``、:doc:`/drivers/qdec_stm32`）。
 ``qdec.dtsi`` は 6 本をすべて取り込む。
 ENC0 と ENC5、ENC1 と ENC3 は、それぞれ同じ timer（``timers3``、``timers5``）にも載るので、両方を使うときは表の割り当てにする。
-``miniv4-md-qdec4`` snippet はこの断片を include し、ENC0〜ENC3 をモータ 1〜4 と組にする。
+``miniv4-md`` snippet はこの断片を include し、どの入力をどのモータと組にするかは起動時の param で決める。
 ENC4（``timers1``）と ENC5（``timers8``）は、ビルドが通ることだけを確かめてある。実機で数えたことはまだ無い。
 
 モータ CAN の RoboMaster ESC は ``dts/fibril/robomaster_miniv4/robomaster.dtsi`` が 8 台とも定義する（``rm_motor1``〜``rm_motor8`` と、ロータ角の ``rm_enc1``〜``rm_enc8``）。
@@ -178,3 +178,7 @@ ROT1 を最下位ビットとする 4 ビットの値として読み、fibril_ca
    west flash
 
 ``west flash`` の runner は STM32CubeProgrammer、OpenOCD、pyOCD、J-Link に対応する。
+
+``app/`` は ``robomaster_controller`` のノードを要し、それを書いた overlay は ``app/boards/nucleo_g474re.overlay`` にしか無い。
+そのため、このボードでは ``app/`` をそのままビルドできない。
+ドライバだけを確かめるときは、Zephyr の ``samples/hello_world`` にドライバのノードを書いた overlay を重ねる。

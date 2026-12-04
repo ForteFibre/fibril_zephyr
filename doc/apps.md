@@ -36,7 +36,7 @@ west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-air
 | 層 | 決めるもの | 例 |
 | --- | --- | --- |
 | トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv4-can`、`miniv4-usb` |
-| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md-qdec4` |
+| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md` |
 
 RC26 MainAir には必ず USB の CAN が載り、電磁弁やエンコーダは搭載の有無が変わる。
 経路を別の層に括り出しておくと、機能の増減がデプロイ snippet 1 つの中で閉じる。
@@ -58,7 +58,7 @@ overlay は `#include <fibril/...>` で取り込み、`fibril,fcan-*` のノー�
 | --- | --- |
 | `dts/fibril/can-bitrate.h` | fibril_can のバス（1 M / 5 M）と、classic CAN のアクチュエータのバス（1 M）のビットレート |
 | `dts/fibril/robomaster-x8.dtsi` | RoboMaster の ESC 8 台（`rm_motor1..8`、C620）とロータ角（`rm_enc1..8`）。基板に依存しない。`cans` は基板の断片が書く |
-| `dts/fibril/robomaster_miniv4/robomaster.dtsi` | 上を FDCAN2 と FDCAN3 に載せ、両方を 1 Mbps で有効にする |
+| `dts/fibril/robomaster_miniv4/robomaster.dtsi` | 上を FDCAN2 と FDCAN3 に載せ、両方を 1 Mbps で有効にする。両方を確保するので、片方を別の用途（RobStride など）に使う構成はまだ書けない |
 | `dts/fibril/robomaster_miniv4/qdec-enc0.dtsi`〜`qdec-enc5.dtsi` | 入力 1 本ずつ（`enc0`〜`enc5`）。timer は基板の文書の表の割り当てで、その timer を確保する |
 | `dts/fibril/robomaster_miniv4/qdec.dtsi` | 上の 6 本をすべて取り込む |
 | `dts/fibril/robomaster_miniv4/adc.dtsi` | ADC1 と ADC2 を有効にする（チャネルは基板の DTS が定義する） |
@@ -166,18 +166,10 @@ snippets/common/md/                    MdMotor の役割。基板によらず *-
 ├── md.conf                            CONFIG_FIBRIL_NODE_SCHEMA と watchdog
 └── schema.yaml                        node と limits
 
-snippets/miniv4/md-qdec4/
-├── snippet.yml                        ../../common/md/md.conf も append する
-└── fibril_robomaster_miniv4.overlay   md_motor ノード（RoboMaster 1〜4 と ENC0〜3）
-
-snippets/miniv4/md-rotor8/
-├── snippet.yml                        ../../common/md/md.conf も append する
-└── fibril_robomaster_miniv4.overlay   md_motor ノード（RoboMaster 1〜8 とロータ角）
-
-snippets/miniv4/md-amt4/
-├── snippet.yml                        ../../common/md/md.conf と amt21.conf を append する
-├── amt21.conf                         CONFIG_UART_ASYNC_API
-└── fibril_robomaster_miniv4.overlay   AMT21x 4 台と md_motor ノード（RoboMaster 1〜4）
+snippets/miniv4/md/
+├── snippet.yml                        ../../common/md/md.conf と md.conf を append する
+├── md.conf                            CONFIG_UART_ASYNC_API と AMT21 の実行時の枠
+└── fibril_robomaster_miniv4.overlay   fcan_devices ノード（RoboMaster 1〜8、ENC0〜5、AMT21 のバス）と md_motor ノード
 
 snippets/miniv4/adc/
 ├── snippet.yml
@@ -208,14 +200,12 @@ hub は、どのフレームもフィルタせずに CAN FD で中継する。
 そのため、FDCAN1 には fibril_can のデバイスだけを繋ぐ。
 モータのバス（FDCAN2、FDCAN3）は hub に入れない。RoboMaster、RobStride、ODrive のプロトコルは、fibril_can の ID 空間と重なるからである。
 
-`miniv4-md-*` の名前の後半は、モータが閉ループに使うエンコーダを、モータの並び順に `<種類><台数>` で並べたものである。
-`qdec4` は基板の直交エンコーダ入力 4 本、`rotor8` は RoboMaster 8 台それぞれのロータ角（[robomaster_encoder](drivers/robomaster_encoder.md)）を使う。
-`amt4` は RS485 の AMT21x 4 台（[amt21](drivers/amt21.md)）を使う。AMT21x は応答を待つので、断片はバスだけを持ち、エンコーダはアドレスとともにデプロイ snippet が書く。
-snippet が append できる Kconfig の断片は、全ボード向けと各ボード向けで 1 つずつなので、`md.conf` を全ボード向けに、`CONFIG_UART_ASYNC_API` を入れた `amt21.conf` をボード向けに append する。
-同じ基板でもモータとエンコーダの組み合わせは機体ごとに変わるので、組み合わせを増やすときは `miniv4-md-rotor4-qdec4` のように足していく。
-ハードウェアは断片がすでに最大の構成で定義しているので、足す snippet の overlay には `fcan-md-motor` のノードだけを書く。
+`miniv4-md` は、基板が閉ループに使えるものを全部イメージに入れる。RoboMaster の ESC ID 1〜8 とそれぞれのロータ角（[robomaster_encoder](drivers/robomaster_encoder.md)）、直交エンコーダ入力 ENC0〜5、RS485 の AMT21x のバス（[amt21](drivers/amt21.md)）である。
+どのモータをどのエンコーダで閉じるか、モータの名前、AMT21x のアドレスは、起動時の param で決める（下の「接続の param」）。
+モータとエンコーダの組み合わせを変えても、snippet は増えず、焼き直しも要らない。
+snippet が append できる Kconfig の断片は、全ボード向けと各ボード向けで 1 つずつなので、`../../common/md/md.conf` を全ボード向けに、`CONFIG_UART_ASYNC_API` と AMT21 の実行時の枠を入れた `md.conf` をボード向けに append する。
 
-`miniv4-adc` は、`MdMotor` のキャリブレーションが見る入力（`AdcPort`）を足すデプロイ snippet で、どの `miniv4-md-*` とも重ねられる。
+`miniv4-adc` は、`MdMotor` のキャリブレーションが見る入力（`AdcPort`）を足すデプロイ snippet で、`miniv4-md` と重ねられる。
 ポートは基板で固定の番号で、CanMotorMbed の miniv4 と同じく 0〜7 がモータ 1〜8 のトルク、8〜12 が ADC__0〜ADC__4 である。
 13 本とも常に定義するので、ほかにどの snippet を重ねても、ポート番号は同じ入力を指す。
 トルクのポートは、モータが繋がっていない、offline、または feedback が古いときにサンプル無しになる。繋がっているモータは、このイメージが駆動しているかによらず電流を報告し、そのポートにはサンプルが出る。
@@ -343,7 +333,7 @@ RobStride のバスは classic CAN なので、fibril_can が使うコントロ�
 `diagnostics` の `configure_failures` は、設定をやり直した回数を起動から数える。
 
 `MdMotor` は CanMotorMbed がしていた速度と位置の制御を基板で回す（`lib/motor_control`、[ADR 0009](adr/0009-motor-control-core.md)）。
-`fibril,fcan-md-motor` は `motors` と `encoders` を同じ位置どうしで組にし、1 組を 1 インスタンスにする。
+`fibril,fcan-md-motor` はモータを名指ししない。`CONFIG_FIBRIL_CAN_NODE_MD_MOTOR_MAX`（既定 8）の数のインスタンスが常にバスに出て、どれが何を使うかは param で決まる（下の「接続の param」）。
 ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッセージの型、topic と param の名前、ゲインの単位はそのまま使える。
 ただし次の点が違う。判断の理由は [ADR 0010](adr/0010-md-motor-block-type.md) にある。
 
@@ -355,12 +345,52 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 - しきい値は `AdcPort` の `adcN/threshold` に、どのポートを見るかは `motorN/adc/port` に置く。`can_md_controller` の `adc{N}.threshold` は起動時だけ送る read only の param だったが、ここではいつでも変えられる。
 - `sensor` の `edge_position` には `invert` が掛かる。`can_md_controller` は掛けていなかった。
 - 電流は A で表す。`feedback.current` と `current/offset`、モータのポートの `adcN/threshold` がそうである。`can_md_controller` では、`feedback.current` と `current/offset` が生の値 / 1000、しきい値が生の値 / 10000 だった。仮の係数で同じ電流を表すには、`feedback.current` と `current/offset` は C620 で約 1.22 倍、C610 で 1 倍にする。しきい値は C620 で約 12.2 倍、C610 で 10 倍にする（C620 の 0.5 は約 6.1 A）。モータのポートの `threshold` の既定 0.5 は 0.5 A なので、設定し直す。理由は [ADR 0024](adr/0024-motor-class-si-units.md) にある。
-- duty 1.0 に当たる電流は、devicetree の `duty-full-scale-ma` にモータごとに書く。CanMotorMbed の duty 1.0（生の値 10000）と同じにするなら、C620 で 12207、C610 で 10000 である。
+- duty 1.0 に当たる電流は、`devices/robomaster/motor` のモータの名前から決まる。CanMotorMbed の duty 1.0（生の値 10000）と同じで、M3508（C620）で 12.207 A、M2006（C610）で 10 A である。
 - `calibrate_current_baseline` は測り終えてから応答し、静止していなかったら失敗を返す。測る時間は 0.05〜1 s（CanMotorMbed は 0.5〜5 s）。
 - `can_md_controller` には無かった `command_timeout_ms` がある。DUTY と VELOCITY で 200 ms 指令が来なければ DUTY 0 に落とす。速度を流す master は、それより短い間隔で送り続ける（下の「指令が途絶えたとき」）。
 
-`encoders` には、基板のエンコーダ入力（`fibril,stm32-qdec`、`cui,amt21-encoder`）のほか、RoboMaster のロータ角（`dji,robomaster-encoder`）を置ける。
 ロータ角のカウントは減速前の 8192 counts/rev なので、`encoder/gain` に減速比を含める。
+
+### 接続の param
+
+どのインスタンスがどのモータとエンコーダを使うかは、`MdMotor` の参照と、機器表（`Devices`、ns `devices`）の param で決める。
+判断の理由は [ADR 0025](adr/0025-runtime-device-connection.md) と [ADR 0027](adr/0027-device-table-and-references.md) にある。
+
+| param | 型 | 意味 |
+| --- | --- | --- |
+| `devices/robomaster/motor` | u8 × 8 | ESC ID 1〜8 のモータ。0 が無し、1 が M3508（C620）、2 が M2006（C610） |
+| `devices/amt21/address` | u8 × 8 | AMT21x のノードのアドレス（`0x54` など）。255 が空き |
+| `devices/amt21/resolution` | u8 × 8 | 同じ添字の AMT21x の 1 回転の分解能（12 か 14 bit） |
+| `devices/amt21/multiturn` | bool × 8 | 同じ添字の AMT21x が回転数を数えるか |
+| `motorN/motor/kind`、`motorN/motor/id` | u8 | 1 が RoboMaster で、id は ESC ID。255 が未接続 |
+| `motorN/encoder/kind`、`motorN/encoder/id` | u8 | 1 が RoboMaster のロータ角（id は ESC ID）、2 が直交エンコーダ入力（id はポート、ENC0 が 0）、3 が AMT21x（id はアドレス）。255 が未接続 |
+| `motorN/encoder/invert` | bool | エンコーダだけを反転する。`invert` は指令と feedback とエンコーダをまとめて反転する |
+
+```yaml
+# bridge の param ファイルの例（ノード md_controller0）。M3508 を ESC ID 1、2 に付け、
+# ID 1 はロータ角で、ID 2 は AMT21x（アドレス 0x54 = 84）で閉じる。
+/fibril_can_bridge:
+  ros__parameters:
+    md_controller0:
+      devices:
+        robomaster: { motor: [1, 1, 0, 0, 0, 0, 0, 0] }
+        amt21:
+          address: [84, 255, 255, 255, 255, 255, 255, 255]
+          resolution: [14, 14, 14, 14, 14, 14, 14, 14]
+          multiturn: [true, false, false, false, false, false, false, false]
+      motor0:
+        motor: { kind: 1, id: 1 }
+        encoder: { kind: 1, id: 1 }
+      motor1:
+        motor: { kind: 1, id: 2 }
+        encoder: { kind: 3, id: 84 }
+```
+
+- 接続の param は、master が接続を確定したとき（CONFIGURE）に一度だけ読む。確定した後に変える PARAM_SET は `BAD_STATE` で断る。変えたらスレーブを再起動する。
+- 再 DISCOVER の後に、接続の param が確定した値と違うインスタンスは、無効にして ROS に出さない。再起動すると新しい値で確定する。
+- モータが未接続のインスタンスは、無効にして ROS に出さない。エンコーダが未接続のインスタンスは、DUTY の指令だけで動く（速度と位置は閉じるものが無いので DUTY 0 に落ちる）。
+- 誤った参照（機器表に無い、範囲の外、ビルドに無いポート）と、同じモータを 2 つのインスタンスで参照したものは、無効にしてログに理由を出す。エンコーダを共有するインスタンスは 1 つの群で、群の 1 つが誤っていれば群の全部を無効にする。
+- `adc/port` の 255（自分のポート）は、RoboMaster なら ESC ID − 1 のポートを指す。`miniv4-adc` のポート N − 1 は ESC ID N のトルクである。
 
 ### ODrive（ODriveMotor）
 
@@ -404,7 +434,12 @@ ROS 側は、`pc_main_interface` の driver を外し、bridge の topic を rem
 | `/<node>/odom/encoder` | `encoder`（`basic_deadreckoning`） |
 | `/<node>/odom/imu` | `imu/raw_data`（`imu_covariance`） |
 
-> **header はまだ使えない。** fibril_can の bridge は、`header.stamp` を埋めない（2026-10-26 時点の v0.4.2）。`basic_deadreckoning` は受けた `header.stamp` を TF の時刻にするので、このままでは TF の時刻が 0 になる。bridge が stamp を埋めるまでは、この topic で TF を出す構成にしない。
+どちらの型も `std_msgs/Header` を持つが、スキーマは `header` を写さない。
+`header.stamp` は、fibril_can の bridge が受信時刻で埋める（fibril_can の ADR-0021。bridge の v0.4.3 から）。
+`basic_deadreckoning` は受けた `header.stamp` を TF の時刻にするので、それより前の bridge では TF の時刻が 0 になる。
+この topic で TF を出すなら、bridge を v0.4.3 以上にする。
+ワイヤと slave には何も足していないので、`west.yml` が固定する fibril_can の版（slave の runtime）とは関係しない。
+`imu` の `frame_id` は `imu_covariance` が埋め直すので、bridge の `frame_id` の param は要らない。
 
 ### CAN の健全性（can_diag）
 
@@ -460,6 +495,34 @@ RAM が足りないときは、`CONFIG_CAN_STATS=n` でエラーカウンタだ�
 - `RobstrideMotor` は保持中の目標を当て直さないので、`reset_encoder`、`gear_ratio`、`invert` の変更は次の指令から効く。
 - `Solenoid` は止めない。master が途絶えても、弁の状態を保持する。
 
+### ROS から見た名前と単位
+
+モータを駆動する型（`MdMotor`、`RobstrideMotor`、`ODriveMotor`）は、ROS への出方に次の約束を共有する。
+どの型も前の実装と同じメッセージの型と param の名前を名乗るので、購読側と調整したゲインの表は名前を変えずに移せる。
+変わるのは topic の頭と param の置き場所である。
+
+- topic と service は `/<node>/motor<N>/<名前>` に出る。`target`（`fibril_control_msgs/msg/Target`）と `feedback`（`fibril_control_msgs/msg/Feedback`）はどの型にもある。頭は fibril_can の bridge の `name_remap` で前の実装の名前に付け替えられる。
+- param は bridge の node に `<node>.motor<N>.<名前>` で載る。`type.yaml` の `/` は `.` になる。起動の YAML のキーも、`ros2 param set` の宛先もこの名前である。
+- param の `min` と `max` はマスターが検査し、slave は検査しない。範囲を検査しないマスターから範囲外の値が届いたときの扱いは型ごとに違う。たとえば `RobstrideMotor` は、モードごとの値の負の値と NaN をドライバが断り、`mode N parameters rejected` のログを出して前の値を残すが、`gear_ratio` の 0 は断らずに、その値で割る。
+- `feedback.is_ready` は、型が指令を受けられる状態かを表す。`MdMotor` はエンコーダの値が有効で失速ブレーカが落ちていない間、`RobstrideMotor` は設定を読み戻して Running になってから、`ODriveMotor` は最初の `target` で closed loop に入ってから立つ。`is_ready` は指令を送ってよいかの合図ではない。`RobstrideMotor` は出力を入れてから（最初の `target`、`motion_target`、または `enable(on=true)` の後で）、`ODriveMotor` は最初の `target` の後でしか立たないので、`is_ready` を待ってから最初の指令を送る master では、どちらもいつまでも始まらない。
+
+ROS に出す値の単位は次のとおりで、正本は各 `type.yaml` のコメントである。
+
+| 値 | `MdMotor` | `RobstrideMotor` | `ODriveMotor` |
+| --- | --- | --- | --- |
+| 位置、速度（`target`、`feedback`） | `encoder/gain` × カウント、`encoder/gain` × カウント/s（利用者が決める） | 関節側の rad、rad/s（指令は `gear_ratio` を掛けてモータへ送り、feedback はモータの値を `gear_ratio` で割る） | `encoder_gain` × rev、`encoder_gain` × rev/s |
+| `feedback.output` | duty（-1..1） | 関節側のトルク（Nm） | トルクの推定値（Nm、`Get_Torques`） |
+| `feedback.current` | A（モータが報告する電流） | 無い（スキーマが持たず、bridge が 0 で埋める） | A（`Iq_Measured`） |
+| `target` の DUTY | duty | devicetree の `max-current-ma` に対する比 | `duty_full_scale`（Nm）を掛けたトルク。既定の 0 では断る |
+
+`RobstrideMotor` で `gear_ratio` が掛かるのは関節側の値だけである。
+`*/max_vel`、`*/acc` と、`motion_target` の `position`、`velocity`、`torque_ff` には掛かる。
+ループのゲイン（`*_kp`、`*_ki`）と、`motion_target` と `motion/*` の `kp`、`kd` はモータ側で、掛からない。
+前の ROS 2 実装と同じ扱いにして、調整した値をそのまま移せるようにしてある。
+
+型、単位、param の意味を変えるときは、ADR を書き、この節と各型の節を同じ PR で直す。
+ROS の側で値を読んでいるところ（機体の param の YAML、しきい値、記録のスクリプト、シミュレータ）も洗い出す。
+
 ## 機能を 1 つ足す
 
 `lib/fibril_can_node/<type>/` に 4 つのファイルと、binding を 1 つ置く。
@@ -476,6 +539,10 @@ codegen には `LANGUAGE CXX` を渡してあるので、生成物は `schema_ge
 | `Kconfig` | devicetree にノードがあるときだけ y になる真偽値と、`_MAX` |
 | `CMakeLists.txt` | ソースの登録、`type.yaml` の登録、`fibril_can_node_instances()` |
 | `dts/bindings/fibril_can_node/fibril,fcan-<type>.yaml` | ハードウェアの記述と `fcan-ns` |
+
+`type.yaml` に param を足すときは、末尾に足す。
+宣言の順が、params-changed のハンドラが受け取る変更のマスクのビットの位置になる。
+並べ替えると、黙ってすべてのビットがずれる。
 
 `CMakeLists.txt` はこの形になる。
 
@@ -527,6 +594,12 @@ BUILD_ASSERT(ARRAY_SIZE(valves) <= fcan_gen::solenoid::max_count,
 
 インスタンスとハードウェアの対応は devicetree が持つ。
 phandle 配列の並びがそのままバス上のインスタンス番号になるので、並べ替えると全部の名前が変わる。
+
+接続を param で決める型（`MdMotor`）は違う。
+`.count` に `max_count` を渡して上限の数で ANNOUNCE し、生成コードの `on_configure` で、使うインスタンスだけを有効にして返す。
+有効にしなかったインスタンスは ROS に出ない。
+確定した後に接続の param を変える PARAM_SET は、`on_param_set_configured` で断る。
+機器の参照は `include/fibril_can_node/device_table.hpp` で device に変える（[ADR 0027](adr/0027-device-table-and-references.md)）。
 
 最後に自分を登録する。
 

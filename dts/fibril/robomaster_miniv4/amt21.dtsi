@@ -9,7 +9,9 @@
  * defined here. The bus polls every encoder it is given and waits for an
  * answer, so one that is not fitted costs a timeout and its retries until it
  * is called offline, and a probe every offline-poll-interval-us after that.
- * A deployment adds exactly the encoders it wires, by their RS485 address:
+ * A deployment adds exactly the encoders it wires, either as child nodes by
+ * their RS485 address, or as run-time slots that parameters fill at start-up
+ * (CONFIG_ENCODER_AMT21_RUNTIME_SLOTS, doc/adr/0027):
  *
  *     &amt21_bus {
  *         amt0: encoder@10 {

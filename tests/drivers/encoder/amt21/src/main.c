@@ -44,6 +44,8 @@
 #define ADDR_MT 0x5CU
 #define ADDR_MT_QUIET 0x64U
 #define ADDR_ECHO 0x60U
+/* Answers only once a run-time slot is given this address. */
+#define ADDR_SLOT 0x68U
 
 #define CMD_POSITION 0x00U
 #define CMD_TURNS 0x01U
@@ -98,7 +100,7 @@ struct emul_encoder {
 	uint8_t last_extended;
 };
 
-static struct emul_encoder emul[5];
+static struct emul_encoder emul[6];
 
 /** Command bytes seen on a bus, with the cycle count at which they arrived. */
 struct tx_record {
@@ -1411,6 +1413,8 @@ static void *suite_setup(void)
 	emul[3].echoes = true;
 	emul[4].uart = TEST_UART;
 	emul[4].addr = ADDR_MT_QUIET;
+	emul[5].uart = TEST_UART;
+	emul[5].addr = ADDR_SLOT;
 
 	reset_emul();
 
@@ -1449,5 +1453,43 @@ static void test_before(void *fixture)
 	(void)amt21_bus_clear_stats(TEST_BUS);
 #endif
 }
+
+#if CONFIG_ENCODER_AMT21_RUNTIME_SLOTS > 0
+
+/* One test, because an assigned slot stays assigned for the rest of the run. */
+ZTEST(encoder_amt21, test_runtime_slot_is_polled_only_once_assigned)
+{
+	const struct device *slot = amt21_bus_slot(TEST_BUS, 0);
+	const struct device *other = amt21_bus_slot(TEST_BUS, 1);
+	struct encoder_feedback fb;
+	uint8_t resolution;
+
+	zassert_not_null(slot);
+	zassert_not_null(other);
+	zassert_is_null(amt21_bus_slot(TEST_BUS, CONFIG_ENCODER_AMT21_RUNTIME_SLOTS));
+	zassert_is_null(amt21_bus_slot(ENC14, 0), "an encoder is not a bus");
+
+	wait_scans(3);
+	zassert_equal(encoder_get_feedback(slot, &fb), -ENODATA);
+	zassert_equal(emul[5].position_commands, 0U, "an unassigned slot was polled");
+
+	zassert_equal(amt21_slot_assign(slot, 0x69U, 14, false), -EINVAL, "not a multiple of 4");
+	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 13, false), -EINVAL, "no 13-bit model");
+	zassert_equal(amt21_slot_assign(ENC14, ADDR_SLOT, 14, false), -EINVAL,
+		      "a devicetree child is not a slot");
+	zassert_equal(amt21_slot_assign(slot, ADDR14, 14, false), -EADDRINUSE);
+
+	emul[5].position14 = 0x21ABU;
+	zassert_ok(amt21_slot_assign(slot, ADDR_SLOT, 12, false));
+	zassert_ok(wait_fresh(slot, &fb));
+	zassert_equal(fb.single_turn, 8619U >> 2, "position %u", fb.single_turn);
+	zassert_ok(encoder_get_resolution(slot, &resolution));
+	zassert_equal(resolution, 12);
+
+	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 12, false), -EALREADY);
+	zassert_equal(amt21_slot_assign(other, ADDR_SLOT, 14, false), -EADDRINUSE);
+}
+
+#endif
 
 ZTEST_SUITE(encoder_amt21, NULL, suite_setup, test_before, NULL, NULL);
