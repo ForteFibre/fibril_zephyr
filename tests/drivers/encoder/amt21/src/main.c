@@ -691,20 +691,11 @@ ZTEST(encoder_amt21, test_turns_is_not_polled_between_rebuilds)
 	zassert_true(emul[4].position_commands > 0U, "the encoder stopped being polled");
 }
 
-ZTEST(encoder_amt21, test_going_offline_rebuilds_the_accumulator)
+static void silence_until_offline(void)
 {
-	struct encoder_feedback before;
 	struct encoder_feedback fb;
 	int ret = 0;
 
-	emul[0].position14 = 900U;
-	zassert_ok(wait_fresh(ENC14, &before));
-	zassert_ok(encoder_set_position(ENC14, 500));
-
-	/* Silence the encoder for long enough to be declared offline. While
-	 * offline the encoder may turn past the half revolution the unwrap can
-	 * resolve, so continuing the old total would be a fabrication.
-	 */
 	emul[0].mode = EMUL_MODE_SILENT;
 
 	for (int i = 0; i < 200; ++i) {
@@ -716,18 +707,54 @@ ZTEST(encoder_amt21, test_going_offline_rebuilds_the_accumulator)
 	}
 
 	zassert_equal(ret, -EIO, "expected -EIO once offline, got %d", ret);
+}
+
+ZTEST(encoder_amt21, test_single_turn_recovery_keeps_the_counted_revolutions)
+{
+	struct encoder_feedback before;
+	struct encoder_feedback fb;
+
+	emul[0].position14 = 900U;
+	zassert_ok(wait_fresh(ENC14, &before));
+
+	/* Four steps of 5000 counts, more than a revolution in all. */
+	for (int i = 1; i <= 4; ++i) {
+		emul[0].position14 = (uint16_t)((900U + 5000U * (uint32_t)i) & 0x3FFFU);
+		zassert_ok(wait_fresh(ENC14, &fb));
+	}
+	zassert_equal(fb.position - before.position, 20000,
+		      "moved by %" PRId64 " before the outage", fb.position - before.position);
+	zassert_ok(encoder_set_position(ENC14, 100000));
+
+	silence_until_offline();
 
 	emul[0].mode = EMUL_MODE_NORMAL;
-	emul[0].position14 = 7777U;
+	emul[0].position14 = (uint16_t)((900U + 20000U + 84U) & 0x3FFFU);
 
 	zassert_ok(wait_fresh(ENC14, &fb), "did not come back online");
-	zassert_true(fb.position_epoch != before.position_epoch,
-		     "recovery did not report a new epoch");
+	zassert_equal(fb.position_epoch, before.position_epoch,
+		      "a single-turn recovery reported a new epoch");
+	zassert_equal(fb.position, 100084, "position %" PRId64 " after recovery", fb.position);
+}
 
-	/* Rebuilt from the absolute reading, and the offset set beforehand is gone
-	 * rather than being applied to a total it no longer relates to.
-	 */
-	zassert_equal(fb.position, 7777, "position %" PRId64 " after recovery", fb.position);
+ZTEST(encoder_amt21, test_single_turn_recovery_takes_the_nearest_revolution)
+{
+	struct encoder_feedback before;
+	struct encoder_feedback fb;
+
+	emul[0].position14 = 900U;
+	zassert_ok(wait_fresh(ENC14, &before));
+
+	silence_until_offline();
+
+	/* 9000 counts forward is past half a revolution, so it reads as the
+	 * 7384 counts backward it cannot be told apart from. */
+	emul[0].mode = EMUL_MODE_NORMAL;
+	emul[0].position14 = 9900U;
+
+	zassert_ok(wait_fresh(ENC14, &fb), "did not come back online");
+	zassert_equal(fb.position - before.position, 9000 - 16384,
+		      "moved by %" PRId64, fb.position - before.position);
 }
 
 ZTEST(encoder_amt21, test_rejected_frames_do_not_rebuild_the_accumulator)

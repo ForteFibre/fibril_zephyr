@@ -864,6 +864,7 @@ static void amt21_commit_success(
 static void amt21_commit_failure(const struct device * bus_dev, const struct device * enc_dev)
 {
   const struct amt21_bus_config * config = bus_dev->config;
+  const struct amt21_encoder_config * enc_config = enc_dev->config;
   struct amt21_encoder_data * data = enc_dev->data;
   k_spinlock_key_t key;
 
@@ -878,11 +879,16 @@ static void amt21_commit_failure(const struct device * bus_dev, const struct dev
    */
   if (data->consecutive_errors >= config->offline_threshold) {
     data->feedback.online = false;
-    /* Long enough offline that the encoder may have turned past the half
-     * revolution the unwrap can resolve, so the accumulator is rebuilt on
-     * recovery rather than continued.
+    /* A multi-turn device reports which revolution it is in, so it is rebuilt
+     * from that. A single-turn one cannot, and rebuilding it from a fixed
+     * range would lose the revolutions it had counted, so it continues from
+     * the revolution nearest the last position.
      */
-    encoder_accum_invalidate(&data->accum);
+    if (enc_config->multiturn) {
+      encoder_accum_invalidate(&data->accum);
+    } else {
+      encoder_accum_mark_gap(&data->accum);
+    }
   }
 
   if (!data->feedback.online) {
