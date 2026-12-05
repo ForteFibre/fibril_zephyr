@@ -51,7 +51,7 @@ Devices は、機器を参照するブロック型（今は MdMotor）を載せ�
 | RoboMaster のモータ | ESC の ID（1〜8） | `robomaster/motor[ID − 1]` にモータの名前 |
 | RoboMaster のロータ角 | ESC の ID（1〜8） | モータと共有する |
 | qdec | ポートの番号（ENC0 なら 0） | 無い。ポートはボードの割り当てで決まる |
-| AMT21 | ノードのアドレス（`0x54` など） | `amt21/address`、`amt21/resolution`、`amt21/multiturn` の同じ添字 |
+| AMT21 | ノードのアドレス（`0x54` など） | `amt21/address`、`amt21/resolution`、`amt21/multiturn`、`amt21/centered` の同じ添字 |
 
 param のファイルを読むとき、機器に貼ったラベルや ESC の LED の点滅と、同じ番号で照らし合わせられる。
 機器表の並びを変えても、参照は変わらない。
@@ -155,7 +155,7 @@ MdMotor の `on_configure` は、次のインスタンスを無効にする（AD
 - `adc/port` の 255（モータ自身のポート）は、インスタンスの番号でなく、RoboMaster の ESC ID − 1 を指す。インスタンスの番号と ESC ID が組で決まらなくなったためである。
 - MdMotor は、常に `CONFIG_FIBRIL_CAN_NODE_MD_MOTOR_MAX` の数のインスタンスで ANNOUNCE する。
 - param のファイルに、機器表と参照の番号が並ぶ。誤りは、スレーブがインスタンスを無効にし、ログに理由を出すことで分かる。機体のリポジトリの CI で param のファイルを検査するのは、別に作る（ADR 0025 の決定 6 の段階 1）。
-- MdMotor の param は 25 個から 30 個になる。上限の 32 個まで残りは 2 個である。
+- MdMotor の param は 25 個から 31 個になる（接続の 5 個と `encoder/offset`）。上限の 32 個まで残りは 1 個である。
 - 接続を変えるには、スレーブの再起動が要る。
 
 ## 却下した選択肢

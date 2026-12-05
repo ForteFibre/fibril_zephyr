@@ -81,6 +81,7 @@ static bool rm_ok[8];
 static amt_addresses amt_seen_address;
 static amt_resolutions amt_seen_resolution;
 static amt_multiturns amt_seen_multiturn;
+static amt_multiturns amt_seen_centered;
 static const struct device * amt_dev[8];
 
 static void settle_robomaster(void)
@@ -137,9 +138,10 @@ static void settle_amt21(void)
       continue;
     }
 
-    /* Refuses a bad address or resolution, and an address already polled. */
-    const int ret =
-      amt21_slot_assign(dev, address, amt_seen_resolution[i], amt_seen_multiturn[i]);
+    /* Refuses a bad address or resolution, centered on a multi-turn encoder,
+     * and an address already polled. */
+    const int ret = amt21_slot_assign(
+      dev, address, amt_seen_resolution[i], amt_seen_multiturn[i], amt_seen_centered[i]);
 
     if (ret != 0) {
       LOG_ERR("amt21/address[%u]: 0x%02x refused (%d)", i, address, ret);
@@ -170,6 +172,7 @@ void settle()
   amt_seen_address = d.param_amt21__address();
   amt_seen_resolution = d.param_amt21__resolution();
   amt_seen_multiturn = d.param_amt21__multiturn();
+  amt_seen_centered = d.param_amt21__centered();
 
   settle_robomaster();
   settle_amt21();
@@ -243,11 +246,12 @@ bool encoder_unchanged(uint8_t kind, uint8_t id)
   const amt_addresses address = d.param_amt21__address();
   const amt_resolutions resolution = d.param_amt21__resolution();
   const amt_multiturns multiturn = d.param_amt21__multiturn();
+  const amt_multiturns centered = d.param_amt21__centered();
 
   for (uint8_t i = 0; i < address.size(); i++) {
     if (amt_seen_address[i] == id) {
       return (address[i] == id) && (resolution[i] == amt_seen_resolution[i]) &&
-             (multiturn[i] == amt_seen_multiturn[i]);
+             (multiturn[i] == amt_seen_multiturn[i]) && (centered[i] == amt_seen_centered[i]);
     }
   }
 

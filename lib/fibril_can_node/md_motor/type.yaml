@@ -114,6 +114,13 @@ types:
       # Flips the encoder alone, for one whose counts run against the motor's
       # positive current. `invert` flips the whole loop instead.
       encoder/invert: { type: bool, default: false }
+      # The zero point, in user units: position reads gain x counts (after
+      # the flips) minus this. For an absolute encoder whose own zero cannot
+      # be moved. can_md_controller's encoder.offset did the same once at
+      # start; this one holds after the encoder's position is rebuilt too.
+      # Not a connection parameter, so it can change while running, but the
+      # position jumps: the closed loop drops to DUTY 0 as on a rebuild.
+      encoder/offset: { type: f32, default: 0.0 }
 
     topics:
       # DUTY, VELOCITY and POSITION. TORQUE and TRAJECTORY are ignored with a

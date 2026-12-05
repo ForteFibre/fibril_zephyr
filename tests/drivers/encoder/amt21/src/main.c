@@ -1473,21 +1473,27 @@ ZTEST(encoder_amt21, test_runtime_slot_is_polled_only_once_assigned)
 	zassert_equal(encoder_get_feedback(slot, &fb), -ENODATA);
 	zassert_equal(emul[5].position_commands, 0U, "an unassigned slot was polled");
 
-	zassert_equal(amt21_slot_assign(slot, 0x69U, 14, false), -EINVAL, "not a multiple of 4");
-	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 13, false), -EINVAL, "no 13-bit model");
-	zassert_equal(amt21_slot_assign(ENC14, ADDR_SLOT, 14, false), -EINVAL,
+	zassert_equal(amt21_slot_assign(slot, 0x69U, 14, false, false), -EINVAL, "not a multiple of 4");
+	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 13, false, false), -EINVAL, "no 13-bit model");
+	zassert_equal(amt21_slot_assign(ENC14, ADDR_SLOT, 14, false, false), -EINVAL,
 		      "a devicetree child is not a slot");
-	zassert_equal(amt21_slot_assign(slot, ADDR14, 14, false), -EADDRINUSE);
+	zassert_equal(amt21_slot_assign(slot, ADDR14, 14, false, false), -EADDRINUSE);
+	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 14, true, true), -EINVAL,
+		      "centered is for single-turn encoders");
 
+	/* Centered: 8619 >> 2 = 2154 is in the upper half of 4096, so the
+	 * position starts half a turn below zero rather than above it. */
 	emul[5].position14 = 0x21ABU;
-	zassert_ok(amt21_slot_assign(slot, ADDR_SLOT, 12, false));
+	zassert_ok(amt21_slot_assign(slot, ADDR_SLOT, 12, false, true));
 	zassert_ok(wait_fresh(slot, &fb));
 	zassert_equal(fb.single_turn, 8619U >> 2, "position %u", fb.single_turn);
+	zassert_equal(fb.position, (int64_t)(8619U >> 2) - 4096, "position %lld",
+		      (long long)fb.position);
 	zassert_ok(encoder_get_resolution(slot, &resolution));
 	zassert_equal(resolution, 12);
 
-	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 12, false), -EALREADY);
-	zassert_equal(amt21_slot_assign(other, ADDR_SLOT, 14, false), -EADDRINUSE);
+	zassert_equal(amt21_slot_assign(slot, ADDR_SLOT, 12, false, true), -EALREADY);
+	zassert_equal(amt21_slot_assign(other, ADDR_SLOT, 14, false, false), -EADDRINUSE);
 }
 
 #endif

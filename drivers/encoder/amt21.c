@@ -182,6 +182,9 @@ struct amt21_encoder_config
   uint8_t resolution;
   bool multiturn;
   bool poll_turns;
+  /* Single-turn only: a rebuild reads the upper half revolution as negative,
+   * so the position starts within half a turn either side of the zero point. */
+  bool centered;
   /* A run-time slot that amt21_slot_assign() has given an address. */
   bool assigned;
 };
@@ -349,9 +352,15 @@ static int32_t amt21_turns_from_msg(uint16_t msg)
 
 /** @brief Absolute count an accumulator is rebuilt from. */
 static int64_t amt21_absolute_count(
-  uint32_t single_turn, int32_t turns, bool have_turns, uint8_t resolution)
+  uint32_t single_turn, int32_t turns, bool have_turns, uint8_t resolution, bool centered)
 {
   if (!have_turns) {
+    /* A single-turn device cannot say which revolution it is in, so a
+     * centered one assumes the nearer: the upper half reads as the half turn
+     * below zero. */
+    if (centered && (single_turn >= BIT(resolution - 1U))) {
+      return (int64_t)single_turn - (int64_t)BIT(resolution);
+    }
     return (int64_t)single_turn;
   }
 
@@ -803,7 +812,8 @@ static void amt21_commit_success(
      * consumers that the previous position and any offset no longer apply.
      */
     encoder_accum_reset(
-      &data->accum, amt21_absolute_count(single_turn, turns, have_turns, config->resolution),
+      &data->accum, amt21_absolute_count(
+        single_turn, turns, have_turns, config->resolution, config->centered),
       single_turn);
     data->feedback.position_epoch++;
   }
@@ -1349,7 +1359,8 @@ const struct device * amt21_bus_slot(const struct device * bus_dev, uint8_t inde
 }
 
 int amt21_slot_assign(
-  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn)
+  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn,
+  bool centered)
 {
   if (!amt21_is_encoder(dev)) {
     return -EINVAL;
@@ -1371,7 +1382,7 @@ int amt21_slot_assign(
   }
 
   if (((node_addr & 0x3U) != 0U) || (node_addr > 0xFCU) ||
-      ((resolution != 12U) && (resolution != 14U))) {
+      ((resolution != 12U) && (resolution != 14U)) || (multiturn && centered)) {
     return -EINVAL;
   }
 
@@ -1400,6 +1411,7 @@ int amt21_slot_assign(
     slot->resolution = resolution;
     slot->multiturn = multiturn;
     slot->poll_turns = false;
+    slot->centered = centered;
     slot->assigned = true;
     encoder_accum_init(&data->accum, resolution, false);
   }
@@ -1609,6 +1621,9 @@ DT_INST_FOREACH_STATUS_OKAY(AMT21_BUS_DEFINE)
   BUILD_ASSERT(                                                                            \
     !DT_INST_PROP(inst, poll_turns) || DT_INST_PROP(inst, multiturn),                      \
     "poll-turns needs multiturn");                                                         \
+  BUILD_ASSERT(                                                                            \
+    !DT_INST_PROP(inst, centered) || !DT_INST_PROP(inst, multiturn),                       \
+    "centered is for single-turn encoders");                                               \
   static struct amt21_encoder_data amt21_encoder_data_##inst;                              \
   static const struct amt21_encoder_config amt21_encoder_config_##inst = {                 \
     .bus = DEVICE_DT_GET(DT_INST_PARENT(inst)),                                            \
@@ -1616,6 +1631,7 @@ DT_INST_FOREACH_STATUS_OKAY(AMT21_BUS_DEFINE)
     .resolution = DT_INST_PROP(inst, resolution),                                          \
     .multiturn = DT_INST_PROP(inst, multiturn),                                            \
     .poll_turns = DT_INST_PROP(inst, poll_turns),                                          \
+    .centered = DT_INST_PROP(inst, centered),                                              \
   };                                                                                       \
   DEVICE_DT_INST_DEFINE(                                                                   \
     inst, amt21_encoder_init, NULL, &amt21_encoder_data_##inst,                            \

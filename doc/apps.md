@@ -340,7 +340,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 - param は bridge の node に `<node>.motorN.velocity.kp` の形で載る。`can_md_controller` は自分の node に `motorN.velocity.kp` を持っていた。
 - `trajectory`（`JointTrajectoryPoint`）は `positions`、`velocities`、`accelerations` をどれも 1 要素以上埋める。短い配列のメッセージは bridge が捨てる。
 - `invert`、`use_cascade_position`、`accel_ff_gain` は node 側の param になった。`can_md_controller` は host で処理していた。
-- `encoder.offset` の param は無い。`reset_encoder` を呼ぶ。
+- `encoder.offset` は `encoder/offset` になった。`can_md_controller` は起動時に 1 回だけ位置をずらしていたが、ここでは位置から常に差し引くので、エンコーダが外れて位置を作り直した後も原点が保たれる。
 - `trigger`（`WaitSensorTrigger`）は、待つ時間に上限が無い。`can_md_controller` と同じく、`trigger_cancel` か 2 回目の `trigger` で `success=false` で終わる。加えて、master がノードを止めたとき（STOP、再 DISCOVER）にも終わる。`adc/direction` の 2 は、`can_md_controller` では一致しない値だったが、ここではどちらの向きでも一致する。
 - しきい値は `AdcPort` の `adcN/threshold` に、どのポートを見るかは `motorN/adc/port` に置く。`can_md_controller` の `adc{N}.threshold` は起動時だけ送る read only の param だったが、ここではいつでも変えられる。
 - `sensor` の `edge_position` には `invert` が掛かる。`can_md_controller` は掛けていなかった。
@@ -362,9 +362,11 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 | `devices/amt21/address` | u8 × 8 | AMT21x のノードのアドレス（`0x54` など）。255 が空き |
 | `devices/amt21/resolution` | u8 × 8 | 同じ添字の AMT21x の 1 回転の分解能（12 か 14 bit） |
 | `devices/amt21/multiturn` | bool × 8 | 同じ添字の AMT21x が回転数を数えるか |
+| `devices/amt21/centered` | bool × 8 | 1 回転型の AMT21x で、起動したときの位置を、エンコーダの 0 から ±半回転で読む。立てないと 0〜1 回転で読む。`multiturn` とは一緒に立てられない |
 | `motorN/motor/kind`、`motorN/motor/id` | u8 | 1 が RoboMaster で、id は ESC ID。255 が未接続 |
 | `motorN/encoder/kind`、`motorN/encoder/id` | u8 | 1 が RoboMaster のロータ角（id は ESC ID）、2 が直交エンコーダ入力（id はポート、ENC0 が 0）、3 が AMT21x（id はアドレス）。255 が未接続 |
 | `motorN/encoder/invert` | bool | エンコーダだけを反転する。`invert` は指令と feedback とエンコーダをまとめて反転する |
+| `motorN/encoder/offset` | f32 | 原点。位置は `encoder/gain` × カウント（反転の後）から、この値を引いたものになる。接続の param ではないので運転中にも変えられるが、位置が飛ぶので、位置を作り直したときと同じく閉ループは DUTY 0 に落ちる |
 
 ```yaml
 # bridge の param ファイルの例（ノード md_controller0）。M3508 を ESC ID 1、2 に付け、
