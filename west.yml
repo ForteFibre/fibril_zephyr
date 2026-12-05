@@ -88,12 +88,13 @@ manifest:
       # fcan_codegen emits a *_complete that returns nothing, and apps/node with
       # MdMotor fails to compile. v0.3.4 changes the runtime only.
       #
-      # Pinned to a commit, not a tag: lib/fcan_transport and the samples need
-      # fcan_zephyr_can_hal_init(h, dev) and the HAL's critical section, and
-      # MdMotor and Devices need the CONFIGURE phase (on_configure,
-      # on_param_set_configured; fibril_can#125), which no release has yet.
-      # Replace with the release tag (v0.5.0) before merging.
-      revision: 13cff3be1bf1d32746bb9ffef2bbf36c1895627c
+      # v0.5.0 adds the CONFIGURE phase (fibril_can#125): MdMotor and Devices
+      # settle their connections in on_configure and refuse connection
+      # PARAM_SETs in on_param_set_configured. It also makes the HAL's
+      # critical section mandatory (fcan_zephyr_can_hal_init(h, dev), used by
+      # lib/fcan_transport and the samples), and the bridge brings up only
+      # slaves of protocol_version 3 or later: update the ROS packages with it.
+      revision: v0.5.0
       url: https://github.com/ForteFibre/fibril_can.git
       path: modules/lib/fibril_can
     - name: fibril_common
