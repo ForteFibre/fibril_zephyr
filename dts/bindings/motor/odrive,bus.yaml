@@ -1,9 +1,11 @@
 description: |
   ODrive CANSimple bus.
 
-  One node per CAN controller that carries CANSimple traffic. The protocol is
-  classic CAN with 11-bit identifiers, so a controller under this node cannot
-  also carry CAN FD traffic.
+  One node per set of CAN controllers that carry CANSimple traffic. The
+  protocol is classic CAN with 11-bit identifiers, so a controller under this
+  node cannot also carry CAN FD traffic. It can be shared with a driver that
+  uses 29-bit identifiers only, such as robstride,bus: the receive filters
+  keep the two apart.
 
 compatible: "odrive,bus"
 
@@ -18,14 +20,16 @@ properties:
   "#size-cells":
     required: true
     const: 0
-  can:
-    type: phandle
+  cans:
+    type: phandles
     required: true
     description: >
-      CAN controller used to talk to the ODrives on this bus. An ODrive is
-      addressed by its own node ID and the host carries no identifier of its
-      own, so the driver never has to work out which controller an axis is on.
-      A board with two controllers gets two bus nodes.
+      One or more CAN controllers used to talk to the ODrives on this bus.
+      Node IDs must be unique across all of them. Until an axis has been
+      heard from, the driver does not know which controller it is on and
+      sends its frames on all of them; afterwards only on the controller it
+      was last heard on. Every axis gets a receive filter on every
+      controller.
   heartbeat-timeout-ms:
     type: int
     default: 300

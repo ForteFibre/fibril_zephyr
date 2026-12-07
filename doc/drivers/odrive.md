@@ -20,6 +20,13 @@ CANSimple は **11 bit 標準 ID の classic CAN** で、データ長は 8 byte 
 fibril_can と同じ基板に載せる場合は、ODrive 用と fibril_can 用に別の FDCAN コントローラを割り当てる。
 
 `fibril_robomaster_miniv4`（FDCAN1 / 2 / 3）と `fibril_rc26_mainair_v01`（FDCAN2 / 3）はこの条件を満たす。
+
+**RobStride のドライバ（`robstride,bus`）とは同じコントローラを共有できる。**
+どちらも classic CAN で、RobStride は 29 bit 拡張 ID だけ、CANSimple は 11 bit 標準 ID だけを使う。
+受信フィルタが ID の種類で分かれるので、互いのフレームを受け取らない。
+ビットレートは両方の機器で揃える。
+先に別のドライバがコントローラを始動していても、このドライバは `can_start()` の `-EALREADY` を成功として扱う。
+データ相のビットレートと FD モードは設定しない。
 `fibril_robomaster_miniv1` と `fibril_robomaster_miniv3` は FDCAN1 のみ、
 `fibril_canmotor_tourobo2023` は MCP2517FD が 1 本なので、fibril_can とは併用できない。
 
@@ -62,7 +69,7 @@ odrv0.save_configuration()
 
 devicetree のノードは 2 段になる。
 
-**バスノード**（`odrive,bus`）が CAN コントローラを占有し、送信タイマーと受信フィルタを持つ。
+**バスノード**（`odrive,bus`）が 1 本以上の CAN コントローラに、送信タイマーと受信フィルタを持つ。
 **軸ノード**（`odrive,axis`）はその子で、ODrive 1 台に対応する。
 
 ```devicetree
@@ -70,7 +77,7 @@ odrive0: odrive {
         compatible = "odrive,bus";
         #address-cells = <1>;
         #size-cells = <0>;
-        can = <&fdcan2>;
+        cans = <&fdcan2 &fdcan3>;
         heartbeat-timeout-ms = <300>;
         estimate-timeout-ms = <100>;
         measurement-timeout-ms = <500>;
@@ -83,9 +90,28 @@ odrive0: odrive {
 };
 ```
 
-`can` は **1 個**の CAN コントローラである。
-ODrive は `node_id` で宛先が決まりホスト側の識別子を持たないので、コントローラをまたいで軸を探す必要がない。
-コントローラを 2 本使うなら `odrive,bus` を 2 つ書く。
+`cans` は 1 個以上の CAN コントローラである。
+コントローラを 1 本だけ使うなら `cans = <&fdcan2>;` と書く。
+`node_id` は、`cans` のすべてのコントローラを通して一意にする。
+
+### 軸がどのコントローラにいるか
+
+**軸がつながっているコントローラは、ドライバが受信から知る。**
+ケーブルを 2 つのポートのどちらに挿しても動かすためである。
+
+1. 軸からフレームが 1 つも届いていない間、その軸宛てのフレームは `cans` のすべてのコントローラに送る。
+2. 軸が送るフレーム（heartbeat と、ドライバが読む周期メッセージ）が届いたら、そのコントローラを覚える。
+3. 以降、その軸宛てのフレームは覚えたコントローラにだけ送る。
+4. 別のコントローラから届いたら、そちらに覚え直す。heartbeat は既定で 100 ms ごとに届くので、ケーブルを挿し替えても 1 周期で追従する。
+
+同じ `node_id` を持つ、ほかのホストの指令フレームでは覚えない。
+heartbeat のタイムアウトでも忘れない。
+
+すべてのコントローラに送る間は、各コントローラがフレームを受け取ることを求める。
+1 本でもキューに入れなかったら（始動していないコントローラを含む）、その段は送れなかったものとして次の周期に作り直す。
+有効化の段は何度送っても同じ結果になるので、作り直しても害はない。
+armed になるには closed loop の heartbeat が要り、heartbeat が届いた時点でコントローラは決まる。
+したがって、指令フレーム（`Set_Input_*`）を全コントローラに送ることはない。
 
 `reg` が軸の CAN ノード ID で、範囲は 0 から 62 である。
 63 は未設定の ODrive が名乗る予約値なので、ビルド時に `BUILD_ASSERT` で弾く。
@@ -97,6 +123,54 @@ ODrive は `node_id` で宛先が決まりホスト側の識別子を持たな�
 上限とゲインのプロパティは意図的に持たせていない。
 ODrive 側の設定が正本であり、実行時に変えたいときだけ `odrive_set_limits()` と `odrive_set_gains()` を使う。
 
+## 実行時に node_id を決める軸
+
+`node_id` を devicetree ではなく起動後に決めたいときは、スロットを使う。
+fibril_can の param から `node_id` を読む構成がこれに当たる（[ADR 0027](../adr/0027-device-table-and-references.md)）。
+
+`CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS` を 1 以上にすると、各 `odrive,bus` に、その数だけ `node_id` の無い軸 device ができる。
+devicetree の子とスロットの合計は `CONFIG_MOTOR_ODRIVE_MAX_AXES` 以下にする。
+
+```c
+const struct device *bus = DEVICE_DT_GET(DT_NODELABEL(odrive0));
+const struct device *axis = odrive_bus_slot(bus, 0);
+
+int ret = odrive_slot_assign(axis, node_id, false);
+```
+
+`odrive_bus_slot()` は、`bus` が `odrive,bus` でないか、番号がスロット数以上なら NULL を返す。
+
+`odrive_slot_assign()` は、1 つのスロットに 1 回だけ呼べる。
+2 つ目の引数が `node_id`、3 つ目が `has-motor-thermistor` に当たる。
+返り値は次のとおりである。
+
+| 返り値 | 意味 |
+| --- | --- |
+| 0 | 割り当てた |
+| `-EINVAL` | スロットでない device（devicetree の子、バス、NULL）か、`node_id` が 62 を超える。63 は未設定の ODrive が名乗る値なので、devicetree の子と同じく断る |
+| `-EALREADY` | そのスロットはもう割り当て済み |
+| `-EADDRINUSE` | 同じバスのほかの軸（devicetree の子か、割り当て済みのスロット）がその `node_id` を持つ |
+| `-ENOSPC` | バスの表に空きが無い。ビルド時の検査があるので起きない |
+| そのほかの負の値 | 受信フィルタを張れなかった。スロットは割り当てる前に戻る |
+
+**割り当てた後のスロットは、同じ `reg` と `has-motor-thermistor` を持つ devicetree の子と同じに振る舞う。**
+各コントローラに受信フィルタを張り、送信の周期と受信の対象に加わる。
+コントローラの学習も子と同じである。
+
+**割り当てる前のスロットは、何も送らず、何も受けない。**
+受信フィルタも張らない。
+API は次のように振る舞う。
+
+| 呼び出し | 返り値 |
+| --- | --- |
+| `motor_get_feedback()`、`odrive_get_feedback()` | `-ENODATA`。heartbeat がまだ届いていない軸と同じで、`online` は false |
+| `motor_get_info()` | 0 |
+| ほかのすべて（`motor_enable()`、`odrive_set_*()`、コールバックの登録を含む） | `-ENODEV`。準備のできていない device と同じ扱い |
+
+割り当ては、送信のワークや受信コールバックとは別のスレッドから呼んでよい。
+スロットの設定を書いてから、バスの lock の中でバスの表に加える。
+送信のワークと受信コールバックは、バスの表を同じ lock の中で読むので、書きかけの設定を見ない。
+
 ## Kconfig
 
 `CONFIG_MOTOR` でモータドライバクラス全体を有効にする。
@@ -104,7 +178,8 @@ ODrive 側の設定が正本であり、実行時に変えたいときだけ `od
 
 | Kconfig | 既定 | 内容 |
 | --- | --- | --- |
-| `CONFIG_MOTOR_ODRIVE_MAX_AXES` | 4 | バス 1 本に登録できる軸の数。軸ごとに受信フィルタを 1 本張るので、コントローラのフィルタ本数にも縛られる |
+| `CONFIG_MOTOR_ODRIVE_MAX_AXES` | 4 | バス 1 本に登録できる軸の数。devicetree の子とスロットの合計がこれに収まらないとビルドが失敗する。軸ごとに各コントローラへ受信フィルタを 1 本張るので、コントローラのフィルタ本数にも縛られる |
+| `CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS` | 0 | バス 1 本あたりの、`node_id` を実行時に決める軸の数（「実行時に node_id を決める軸」） |
 | `CONFIG_MOTOR_ODRIVE_TX_INTERVAL_MS` | 10 | 指令の送信間隔 |
 | `CONFIG_MOTOR_ODRIVE_STATE_RETRY_MS` | 200 | closed loop の確認が来ないときに要求し直す間隔 |
 | `CONFIG_MOTOR_ODRIVE_WORKQ_STACK_SIZE` | 1024 | コールバックを走らせるスレッドのスタック |
@@ -112,8 +187,9 @@ ODrive 側の設定が正本であり、実行時に変えたいときだけ `od
 
 ## 受信
 
-受信フィルタは軸ごとに 1 本で、`id = node_id << 5`、`mask = 0x7E0` である。
+受信フィルタは軸ごと、コントローラごとに 1 本で、`id = node_id << 5`、`mask = 0x7E0` である。
 ID の上位 6 bit が `node_id`、下位 5 bit が `cmd_id` なので、これ 1 本でその軸のすべてのメッセージが取れる。
+コントローラが 2 本で軸が 4 つなら、フィルタは各コントローラに 4 本ずつ、計 8 本になる。
 
 **feedback は ODrive の放送を受けるだけで、こちらから取りにいかない。**
 RobStride のように指令への返信として返るのではないので、無効な軸でも測定値は更新され続ける。
@@ -166,7 +242,9 @@ float32 の刻み幅は値が 2^k のとき 2^(k-23) なので、1/65536 rev の
 
 bxCAN と FDCAN の送信メールボックスは 3 つである。
 1 周期のフレームは数 µs のうちに続けて送るので、4 軸目からはキューに入らない。
-コントローラが 1 つ拒んだら、その周期の残りの軸には送らず、次の周期は拒まれた軸から始める。
+コントローラが 1 つ拒んだら、その周期の残りの、そのコントローラに送る軸には送らず、次の周期は拒まれた軸から始める。
+ほかのコントローラにいる軸には送り続ける。
+まだどのコントローラにいるか分からない軸は、どれか 1 本でも拒んだら送らない。
 軸の順序が固定だと同じ軸が毎周期あふれるが、こうすれば周期ごとに入れ替わる。
 あふれた周期の分だけ指令の間隔が延びるので、軸の多いバスでは ODrive の watchdog の期限に余裕を持たせる。
 
@@ -359,6 +437,12 @@ west twister -T tests/drivers/motor/odrive --integration
 ```
 
 `zephyr,fake-can` を使い、送信フレームを捕まえて内容を検証し、受信コールバックに任意のフレームを注入する。
+fake のコントローラを 3 つ置く。
+1 つ目は従来のバス、2 つ目と 3 つ目は `cans` が 2 本のバスに使い、コントローラの学習を確かめる。
+3 つ目の `can_start()` は `-EALREADY` を返し、別のドライバが先に始動したコントローラを真似る。
+受信フィルタはコントローラごとに記録し、注入したフレームは、そのコントローラで一致するフィルタにだけ渡す。
+
+シナリオ `drivers.motor.odrive.runtime_slots` は、`CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS=2` でスロットのテストを足す。
 
 `can_fake` は ztest rule で各テストの前に FFF の fake を reset する。
 `custom_fake` は before hook で入れ直す。
