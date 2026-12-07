@@ -10,7 +10,10 @@
 # CCACHE_IGNOREOPTIONS (.github/workflows/twister.yaml); this does the same for
 # a local `west build`, and makes the cache shareable between west topdirs:
 #
-#   CCACHE_IGNOREOPTIONS  -specs=* --specs=*, as Zephyr's CI does.
+#   CCACHE_IGNOREOPTIONS  -specs=picolibc.specs (and the -- spelling): the
+#                         one Zephyr adds. Zephyr's CI ignores every -specs=*,
+#                         but then a build with another specs file would
+#                         reuse objects compiled without it.
 #   CCACHE_BASEDIR        the west topdir. Paths inside it are hashed relative
 #                         to the build directory, so two topdirs holding the
 #                         same tree (a worktree per piece of work) share
@@ -25,8 +28,9 @@
 #                         point it at the build directory
 #                         (gdb: `directory <build dir>`).
 #
-# Settings already in the environment win, so a ccache.conf or CCACHE_*
-# variable of the user's own is not overridden.
+# ccache reads CCACHE_* before ccache.conf, so these would hide the user's own
+# settings. They are read back through `ccache -k`, which sees both: a
+# base_dir already set is left alone, and ignore_options is extended.
 # -DFIBRIL_CCACHE_TUNING=OFF leaves Zephyr's launcher as it is.
 
 option(FIBRIL_CCACHE_TUNING "Configure ccache so that it caches Zephyr SDK builds" ON)
@@ -36,15 +40,29 @@ if(NOT FIBRIL_CCACHE_TUNING OR NOT _fibril_launcher STREQUAL "ccache")
   return()
 endif()
 
+# The user's value of a ccache setting, from the environment or ccache.conf.
+# A ccache without -k is asked through the environment only.
+function(_fibril_ccache_setting out_var key env_var)
+  execute_process(COMMAND ccache -k ${key}
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _value ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT _rc EQUAL 0)
+    set(_value "$ENV{${env_var}}")
+  endif()
+  set(${out_var} "${_value}" PARENT_SCOPE)
+endfunction()
+
 set(_fibril_ccache_env "")
 
-set(_fibril_ignore "-specs=* --specs=*")
-if(DEFINED ENV{CCACHE_IGNOREOPTIONS} AND NOT "$ENV{CCACHE_IGNOREOPTIONS}" STREQUAL "")
-  set(_fibril_ignore "$ENV{CCACHE_IGNOREOPTIONS} ${_fibril_ignore}")
+_fibril_ccache_setting(_fibril_user_ignore ignore_options CCACHE_IGNOREOPTIONS)
+set(_fibril_ignore "-specs=picolibc.specs --specs=picolibc.specs")
+if(NOT _fibril_user_ignore STREQUAL "")
+  set(_fibril_ignore "${_fibril_user_ignore} ${_fibril_ignore}")
 endif()
 list(APPEND _fibril_ccache_env "CCACHE_IGNOREOPTIONS=${_fibril_ignore}")
 
-if(WEST_TOPDIR AND NOT DEFINED ENV{CCACHE_BASEDIR})
+_fibril_ccache_setting(_fibril_user_basedir base_dir CCACHE_BASEDIR)
+if(WEST_TOPDIR AND _fibril_user_basedir STREQUAL "")
   list(APPEND _fibril_ccache_env "CCACHE_BASEDIR=${WEST_TOPDIR}")
   # Fixed at the first configure: a later re-run from another directory must
   # not change every compile command and so rebuild everything.

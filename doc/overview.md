@@ -98,7 +98,7 @@ Zephyr の CI も同じ理由で `CCACHE_IGNOREOPTIONS` を付けている（`ze
 
 | 設定 | 値 | 理由 |
 | --- | --- | --- |
-| `CCACHE_IGNOREOPTIONS` | `-specs=* --specs=*` | 上の理由で、キャッシュできるようにする |
+| `CCACHE_IGNOREOPTIONS` | `-specs=picolibc.specs --specs=picolibc.specs` | 上の理由で、キャッシュできるようにする。Zephyr の CI のように `-specs=*` にすると、別の specs ファイルを使うビルドが、それなしでコンパイルしたオブジェクトを使い回すので、Zephyr が付けるものだけにする |
 | `CCACHE_BASEDIR` | west の topdir | topdir の中のパスを、ビルドディレクトリからの相対で比べる。中身の同じ木を持つ 2 つの topdir（作業ごとの worktree）で、ビルドディレクトリを topdir の中の同じ位置に置けば結果を共有できる |
 | `-fdebug-prefix-map` | `<ビルドディレクトリ>=<west build を実行した場所からのビルドディレクトリの相対パス>` | ccache が比べる作業ディレクトリと、キャッシュするデバッグ情報の `DW_AT_comp_dir` を、topdir によらず同じにする |
 
@@ -107,8 +107,10 @@ Zephyr の CI も同じ理由で `CCACHE_IGNOREOPTIONS` を付けている（`ze
 ほかの場所で起動するときは、ビルドディレクトリを指す（gdb なら `directory <ビルドディレクトリ>`）。
 相対パスは最初の configure で決まり、CMake の cache の `FIBRIL_DEBUG_COMP_DIR` に残る。
 
-環境に `CCACHE_BASEDIR` があれば、それを使い、`-fdebug-prefix-map` も付けない。
-`CCACHE_IGNOREOPTIONS` が環境にあれば、上の値を足す。
+ccache は環境変数を `ccache.conf` より優先するので、利用者の設定は `ccache -k` で読み、次のように扱う。`-k` は、環境変数と `ccache.conf` の両方を反映した値を返す。
+
+- `base_dir` が設定されていれば、それを使い、`-fdebug-prefix-map` も付けない。
+- `ignore_options` が設定されていれば、上の値を足す。
 `-DFIBRIL_CCACHE_TUNING=OFF` を渡すと、Zephyr の launcher をそのまま使う。
 
 ## リポジトリの構成
