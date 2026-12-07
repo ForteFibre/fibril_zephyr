@@ -1,0 +1,29 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * CAN1 (FDCAN2) as gs_usb channel 1. Channel 0 is rc26-mainair-usb's hub.
+ */
+
+#include <fibril/can-bitrate.h>
+
+#ifdef FIBRIL_CLAIM_FDCAN2
+#error "FDCAN2 claimed twice; rc26-mainair-usb-can1 is one claimant"
+#endif
+#define FIBRIL_CLAIM_FDCAN2 1
+
+/ {
+    fcan_gs_usb_raw: fcan-gs-usb-raw {
+        compatible = "fibril,gs-usb-raw-channels";
+        cans = <&fdcan2>;
+    };
+};
+
+/* The host sets the bitrate when it opens the channel; this one only has to
+ * be valid until then. The fibril_can bitrate, since a bus on this connector
+ * is most likely fibril_can nodes that the host's bridge talks to. */
+&fdcan2 {
+    status = "okay";
+    bitrate = <FIBRIL_FCAN_BITRATE>;
+    bitrate-data = <FIBRIL_FCAN_BITRATE_DATA>;
+};

@@ -114,6 +114,21 @@ tests:
     extra_args:
       - SNIPPET=rc26-mainair-usb;rc26-air;rc26-odom-wt901
 
+  app.node.rc26_air_usb_can1:
+    platform_allow:
+      - fibril_rc26_mainair_v01
+    integration_platforms:
+      - fibril_rc26_mainair_v01
+    tags:
+      - fibril_can
+      - can
+      - hub
+      - usb
+    extra_args:
+      - SNIPPET=rc26-mainair-usb;rc26-mainair-usb-can1;rc26-air
+      - CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED=y
+      - CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL="example-"
+
   app.node.miniv4_md:
     platform_allow:
       - fibril_robomaster_miniv4

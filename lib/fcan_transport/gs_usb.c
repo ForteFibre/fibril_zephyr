@@ -33,7 +33,6 @@ LOG_MODULE_DECLARE(fcan_transport, CONFIG_FCAN_TRANSPORT_LOG_LEVEL);
  */
 #define FCAN_GS_USB_VID          0x1209U
 #define FCAN_GS_USB_PID          0xca01U
-#define FCAN_GS_USB_MANUFACTURER "CANnectivity"
 #define FCAN_GS_USB_PRODUCT      "CANnectivity USB to CAN adapter"
 #define FCAN_GS_USB_MAX_POWER    125U /* 250 mA; bMaxPower counts 2 mA units */
 
@@ -41,9 +40,28 @@ USBD_DEVICE_DEFINE(
   usbd, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)), FCAN_GS_USB_VID, FCAN_GS_USB_PID);
 
 USBD_DESC_LANG_DEFINE(lang);
-USBD_DESC_MANUFACTURER_DEFINE(mfr, FCAN_GS_USB_MANUFACTURER);
+USBD_DESC_MANUFACTURER_DEFINE(mfr, CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER);
 USBD_DESC_PRODUCT_DEFINE(product, FCAN_GS_USB_PRODUCT);
+#if defined(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED)
+USBD_DESC_STRING_DEFINE(sn, CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL, USBD_DUT_STRING_SERIAL_NUMBER);
+#else
 USBD_DESC_SERIAL_NUMBER_DEFINE(sn);
+#endif
+
+#define FCAN_GS_USB_RAW_NODE DT_INST(0, fibril_gs_usb_raw_channels)
+#define FCAN_GS_USB_RAW_DEV(node_id, prop, idx) DEVICE_DT_GET(DT_PHANDLE_BY_IDX(node_id, prop, idx)),
+
+#if DT_NODE_HAS_STATUS_OKAY(FCAN_GS_USB_RAW_NODE)
+#define FCAN_GS_USB_RAW_COUNT DT_PROP_LEN(FCAN_GS_USB_RAW_NODE, cans)
+#define FCAN_GS_USB_RAW_DEVS DT_FOREACH_PROP_ELEM(FCAN_GS_USB_RAW_NODE, cans, FCAN_GS_USB_RAW_DEV)
+#else
+#define FCAN_GS_USB_RAW_COUNT 0
+#define FCAN_GS_USB_RAW_DEVS
+#endif
+
+BUILD_ASSERT(
+  1 + FCAN_GS_USB_RAW_COUNT <= CONFIG_USBD_GS_USB_MAX_CHANNELS,
+  "CONFIG_USBD_GS_USB_MAX_CHANNELS must cover the hub's channel and every raw channel");
 USBD_DESC_CONFIG_DEFINE(fs_config_desc, "Full-Speed Configuration");
 
 USBD_CONFIGURATION_DEFINE(
@@ -118,11 +136,19 @@ int fcan_transport_gs_usb_start(const struct device * channel)
     return err;
   }
 
-  /* One channel: the transport's external port. Binding the peers instead
-   * would show the host several interfaces that the hub has already joined
-   * into one logical bus.
+  /* The transport's external port first, then any controller the devicetree
+   * hands the host whole. The hub's peers are never channels of their own:
+   * that would show the host several interfaces that the hub has already
+   * joined into one logical bus.
    */
-  const struct device * channels[] = {channel};
+  const struct device * channels[] = {channel, FCAN_GS_USB_RAW_DEVS};
+
+  for (size_t i = 1; i < ARRAY_SIZE(channels); i++) {
+    if (!device_is_ready(channels[i])) {
+      LOG_ERR("raw channel %s not ready", channels[i]->name);
+      return -ENODEV;
+    }
+  }
 
   err = gs_usb_register(gs_usb, channels, ARRAY_SIZE(channels), NULL, NULL);
   if (err != 0) {
@@ -139,7 +165,7 @@ int fcan_transport_gs_usb_start(const struct device * channel)
     return err;
   }
 
-  LOG_INF("gs_usb up on %s", channel->name);
+  LOG_INF("gs_usb up on %s, %u raw channel(s)", channel->name, (unsigned)FCAN_GS_USB_RAW_COUNT);
 
   return 0;
 }

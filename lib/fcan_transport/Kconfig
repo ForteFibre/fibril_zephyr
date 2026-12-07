@@ -44,6 +44,32 @@ config FCAN_TRANSPORT_GS_USB
 	  never enabled. Pairing a "gs_usb" node with a direct transport is a
 	  mistake in the overlay, not a configuration to offer.
 
+if FCAN_TRANSPORT_GS_USB
+
+config FCAN_TRANSPORT_GS_USB_MANUFACTURER
+	string "USB manufacturer string"
+	default "CANnectivity"
+	help
+	  The manufacturer the host reads from the device descriptor. Host
+	  udev rules match on it, so a board that replaces another adapter
+	  can keep the rules written for that one.
+
+config FCAN_TRANSPORT_GS_USB_SERIAL_FIXED
+	bool "Report a fixed USB serial number"
+	help
+	  Report FCAN_TRANSPORT_GS_USB_SERIAL instead of the serial number
+	  derived from the MCU's unique id. Host udev rules that name the
+	  interfaces after the serial then survive replacing the board, at
+	  the price of two boards with the same string on one host being
+	  told apart only by the order they appear.
+
+config FCAN_TRANSPORT_GS_USB_SERIAL
+	string "USB serial number"
+	depends on FCAN_TRANSPORT_GS_USB_SERIAL_FIXED
+	default ""
+
+endif # FCAN_TRANSPORT_GS_USB
+
 module = FCAN_TRANSPORT
 module-str = fcan_transport
 source "subsys/logging/Kconfig.template.log_config"

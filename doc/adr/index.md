@@ -60,6 +60,7 @@
 | [0025](0025-runtime-device-connection.md) | 機器の接続を、ビルドではなく起動時の param で決める | Proposed |
 | [0026](0026-composite-encoder-and-motor.md) | 合成エンコーダと合成モータを、MdMotor とは別のブロック型にし、MdMotor は速度を別のエンコーダから取れるようにする | Proposed |
 | [0027](0027-device-table-and-references.md) | 機器表を Devices ブロック型の配列の param にし、参照の ID を機器自身の ID にする | Proposed |
+| [0028](0028-gs-usb-raw-channels.md) | ハブに入れない CAN を、gs_usb の別のチャネルとしてホストに見せる | Proposed |
 
 ```{toctree}
 :maxdepth: 1
@@ -92,4 +93,5 @@
 0025-runtime-device-connection
 0026-composite-encoder-and-motor
 0027-device-table-and-references
+0028-gs-usb-raw-channels
 ```

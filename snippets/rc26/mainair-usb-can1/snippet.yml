@@ -1,0 +1,26 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# Adds the MainAir V01's CAN1 connector (FDCAN2) to the USB device as a second
+# gs_usb channel, after the hub's. The host drives it as a plain CAN adapter:
+# it picks the bitrate and sees every frame, and the node on this board does
+# not take part in that bus. Layer it on rc26-mainair-usb:
+#
+#   west build -b fibril_rc26_mainair_v01 apps/node \
+#     -S rc26-mainair-usb -S rc26-mainair-usb-can1 -S rc26-air
+#
+# It claims FDCAN2, so rc26-robstride, rc26-odrive and rc26-main, which drive
+# actuators on CAN1, cannot take it.
+
+name: rc26-mainair-usb-can1
+
+append:
+  EXTRA_CONF_FILE: mainair-usb-can1.conf
+
+boards:
+  # A regex, not a bare name: the key is matched against
+  # "<board>/<qualifiers>", so an exact-match key never fires on a board that
+  # names its SoC.
+  /fibril_rc26_mainair_v01.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: fibril_rc26_mainair_v01.overlay

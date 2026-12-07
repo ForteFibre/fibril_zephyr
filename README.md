@@ -71,6 +71,7 @@ west flash
 | snippet | 層 | ボード | 内容 |
 | --- | --- | --- | --- |
 | `rc26-mainair-usb` | トランスポート | RC26 MainAir V01 | CAN0 を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる |
+| `rc26-mainair-usb-can1` | トランスポート | RC26 MainAir V01 | `rc26-mainair-usb` に重ね、CAN1（FDCAN2）を gs_usb の 2 本目のチャネルとしてホストに見せる。ハブには入れない（ADR 0028）。CAN1 を使う `rc26-robstride`、`rc26-odrive`、`rc26-main` とは重ねられない |
 | `rc26-air` | デプロイ | RC26 MainAir V01 | 6 系統の電磁弁を ROS Service で駆動する |
 | `rc26-robstride` | デプロイ | RC26 MainAir V01 | CAN1 の RobStride アクチュエータを ROS から駆動する |
 | `rc26-odrive` | デプロイ | RC26 MainAir V01 | CAN1 の ODrive（例は R1 の 6 軸）を ROS から駆動する。`fibril_odrive_adapter` の後継。CAN1 を取り合うので `rc26-robstride` と `rc26-main` には重ねられない |

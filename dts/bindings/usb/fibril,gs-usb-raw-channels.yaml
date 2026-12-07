@@ -1,0 +1,32 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  CAN controllers that the gs_usb transport shows the USB host as channels of
+  their own, after the hub's external port.
+
+  The host drives each one as a plain CAN adapter: it sets the bitrate and
+  sees every frame. They are not part of the hub, so a fibril_can node on the
+  board neither sends nor hears anything on them (ADR 0028). The controller
+  needs status "okay" and a bitrate; the host replaces the bitrate when it
+  opens the channel.
+
+    / {
+        fcan_gs_usb_raw: fcan-gs-usb-raw {
+            compatible = "fibril,gs-usb-raw-channels";
+            cans = <&fdcan2>;
+        };
+    };
+
+  The host's channel 0 stays the hub; cans[i] becomes channel i + 1.
+  CONFIG_USBD_GS_USB_MAX_CHANNELS must cover the hub's channel and these.
+
+compatible: "fibril,gs-usb-raw-channels"
+
+properties:
+  cans:
+    type: phandles
+    required: true
+    description: |
+      CAN controllers, in the order the host sees them after the hub's
+      channel.

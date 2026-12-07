@@ -125,6 +125,11 @@ snippets/rc26/mainair-usb/
 ├── mainair-usb.conf                   USB スタックとログ
 └── fibril_rc26_mainair_v01.overlay    gs_usb、hub、CAN
 
+snippets/rc26/mainair-usb-can1/        rc26-mainair-usb に重ねる、CAN1 の生のチャネル
+├── snippet.yml
+├── mainair-usb-can1.conf              gs_usb のチャネル数
+└── fibril_rc26_mainair_v01.overlay    fibril,gs-usb-raw-channels と FDCAN2
+
 snippets/rc26/air/
 ├── snippet.yml
 ├── air.conf                           CONFIG_FIBRIL_NODE_SCHEMA と node_id
@@ -216,6 +221,11 @@ PCMainFW が担っていた、接地エンコーダ 2 本（J11、J12）と R609
 ジャイロが J26 の WT901（I2C）の基板では、代わりに `rc26-odom-wt901` を重ねる。
 どちらも `Odometry` を確保するので、2 つは重ねられない。
 重ねる側のスキーマの `max_frames` はそのままにしてある。`Odometry` の 2 本の topic（29 B と 40 B、どちらも 10 ms）は、1 本ずつフレームを使う見込みで、`rc26-main` では 24 に対して約 16、`rc26-robstride` では 16 に対して約 15 になる。
+
+`rc26-mainair-usb-can1` は `rc26-mainair-usb` に重ね、CAN1（FDCAN2）を gs_usb の 2 本目のチャネルとしてホストに見せる（[ADR 0028](adr/0028-gs-usb-raw-channels.md)）。
+ハブには入れないので、この基板の node は CAN1 のバスに参加せず、ホストがビットレートを決める普通の CAN のアダプタになる。
+CAN1 に fibril_can の基板をつなぐなら、ホストはバスごとに bridge を 1 つずつ起動する。
+USB の製造者の文字列とシリアル番号は、`CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER` と `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED`、`CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL` で、前のファームウェアのものに合わせられる。
 
 miniv4 の経路は 2 つある。
 `miniv4-can` は外部 CAN（FDCAN1）に直接繋ぐ。
