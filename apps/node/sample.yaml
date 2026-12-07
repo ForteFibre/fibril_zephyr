@@ -143,3 +143,15 @@ tests:
       - adc
     extra_args:
       - SNIPPET=miniv4-can;miniv4-md;miniv4-adc
+
+  app.node.miniv4_actuators:
+    platform_allow:
+      - fibril_robomaster_miniv4
+    integration_platforms:
+      - fibril_robomaster_miniv4
+    tags:
+      - fibril_can
+      - can
+      - motor
+    extra_args:
+      - SNIPPET=miniv4-can;miniv4-actuators;miniv4-4

@@ -47,3 +47,13 @@ types:
         type: bool
         len: 8
         default: [false, false, false, false, false, false, false, false]
+
+      # The bitrate, in bit/s, of the classic CAN controllers the board's
+      # actuators (RobStride, ODrive) are on: the fibril,fcan-devices node's
+      # actuator-cans. Every actuator on them has to be set to it. 125000,
+      # 250000, 500000 or 1000000.
+      actuator_can/bitrate:
+        type: u32
+        default: 1000000
+        min: 125000
+        max: 1000000

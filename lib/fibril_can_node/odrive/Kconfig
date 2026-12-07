@@ -9,9 +9,9 @@ config FIBRIL_CAN_NODE_ODRIVE
 	select MOTOR_ODRIVE
 	select ODRIVE_SEQUENCER
 	help
-	  Compiled whenever the devicetree describes the axes, which is also
-	  what puts ODriveMotor instances into the schema. Describing the
-	  wiring is the whole of adding this function to an image.
+	  Compiled whenever the devicetree has a fibril,fcan-odrive node, which
+	  is also what puts ODriveMotor instances into the schema. Which
+	  ODrives the instances drive is their node_id parameter.
 
 config FIBRIL_CAN_NODE_ODRIVE_MAX
 	int "ODriveMotor instances to allocate for"
@@ -20,11 +20,10 @@ config FIBRIL_CAN_NODE_ODRIVE_MAX
 	depends on FIBRIL_CAN_NODE_ODRIVE
 	help
 	  The schema's max_count for ODriveMotor: how many instances the
-	  generated code reserves state for. It is a ceiling, not a count; the
-	  bus and the ROS graph see only the axes the devicetree names.
+	  generated code reserves state for and the node announces. The
+	  configure handler enables only those whose node_id names an ODrive,
+	  and only those reach the ROS graph.
 
-	  The driver has a ceiling of its own, MOTOR_ODRIVE_MAX_AXES, which
-	  counts the axes on each odrive,bus node. The axes this function names
-	  may sit on more than one bus, so neither ceiling derives from the
-	  other. Overshooting the driver's makes its registration fail at init,
-	  which this function reports as a failed device_is_ready().
+	  Each enabled instance takes one of the bus's run-time slots, so set
+	  MOTOR_ODRIVE_RUNTIME_SLOTS to the most ODrives an image drives. The
+	  slots also count against the driver's MOTOR_ODRIVE_MAX_AXES.

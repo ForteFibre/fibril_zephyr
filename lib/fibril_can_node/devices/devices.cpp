@@ -28,6 +28,9 @@
 #if DT_INST_NODE_HAS_PROP(0, amt21_bus)
 #include <drivers/encoder/amt21.h>
 #endif
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+#include <zephyr/drivers/can.h>
+#endif
 
 #include "schema_gen.hpp"
 
@@ -49,6 +52,7 @@ BUILD_ASSERT(
 static const struct device * const rm_motors[] = {DEV_LIST(robomaster_motors)};
 static const struct device * const rm_encoders[] = {DEV_LIST(robomaster_encoders)};
 static const struct device * const qdec_ports[] = {DEV_LIST(qdec_ports)};
+static const struct device * const actuator_cans[] = {DEV_LIST(actuator_cans)};
 
 static constexpr uint8_t rm_count = ARRAY_SIZE(rm_motors) - 1U;
 static constexpr uint8_t qdec_count = ARRAY_SIZE(qdec_ports) - 1U;
@@ -159,6 +163,40 @@ static void settle_amt21(void)
 namespace device_table
 {
 
+/*
+ * The actuator controllers' bitrate. Their drivers started them at boot, at
+ * the devicetree's, and nothing is on them yet: the actuators are assigned
+ * only after this. A controller that refuses the rate keeps the old one.
+ */
+static void settle_actuator_cans(uint32_t bitrate)
+{
+  for (uint8_t i = 0; actuator_cans[i] != nullptr; i++) {
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+    const struct device * dev = actuator_cans[i];
+    int ret = can_stop(dev);
+
+    if ((ret != 0) && (ret != -EALREADY)) {
+      LOG_ERR("actuator_can/bitrate: %s did not stop (%d)", dev->name, ret);
+      continue;
+    }
+
+    ret = can_set_bitrate(dev, bitrate);
+    if (ret != 0) {
+      LOG_ERR("actuator_can/bitrate: %u refused by %s (%d)", bitrate, dev->name, ret);
+    }
+
+    ret = can_start(dev);
+    if ((ret != 0) && (ret != -EALREADY)) {
+      LOG_ERR("actuator_can/bitrate: %s did not restart (%d)", dev->name, ret);
+    } else {
+      LOG_INF("%s at %u bit/s", dev->name, bitrate);
+    }
+#else
+    ARG_UNUSED(bitrate);
+#endif
+  }
+}
+
 void settle()
 {
   if (settled) {
@@ -174,6 +212,9 @@ void settle()
   amt_seen_multiturn = d.param_amt21__multiturn();
   amt_seen_centered = d.param_amt21__centered();
 
+  /* First, so the actuators the other tables name are spoken to at the
+   * rate they listen at. */
+  settle_actuator_cans(d.param_actuator_can__bitrate());
   settle_robomaster();
   settle_amt21();
 }

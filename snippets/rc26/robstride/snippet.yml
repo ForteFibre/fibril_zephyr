@@ -6,9 +6,8 @@
 #
 #   west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-robstride
 #
-# This is the bring-up deployment: one actuator, at the CAN id a RobStride
-# ships with. A machine replaces the motor nodes in the overlay with its own
-# ids, models and current limits; nothing else in the image changes.
+# Which actuators are on the bus is the RobstrideMotor parameters can_id,
+# model and limits (doc/apps.md); nothing in the image names one.
 
 name: rc26-robstride
 

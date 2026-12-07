@@ -41,6 +41,7 @@ west twister -T apps --integration
 | `app.node.miniv4_md` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md` |
 | `app.node.miniv4_usb_md` | `fibril_robomaster_miniv4` | `miniv4-usb`、`miniv4-md` |
 | `app.node.miniv4_md_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md`、`miniv4-adc` |
+| `app.node.miniv4_actuators` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-actuators`、`miniv4-4` |
 
 ボードはシナリオごとに `platform_allow` で書く。
 twister は `common` のリストをシナリオのリストに連結するので、`common` にボードを並べると、別のボードの snippet でもビルドを試みてしまう。

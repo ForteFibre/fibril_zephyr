@@ -11,10 +11,10 @@
  * the CAN FD traffic fibril_can runs, so the actuators get CAN1 and the
  * transport keeps CAN0.
  *
- * The motors are not defined here. The driver commands every motor it is
- * given every 5 ms and waits for the reply, so one that is not fitted is
- * called stale and its feedback lost. A deployment adds exactly the motors it
- * wires, by their CAN id:
+ * No motor is defined here. The RobstrideMotor parameters can_id, model and
+ * limits put the actuators into the bus's run-time slots
+ * (CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS, doc/adr/0027). An application
+ * without the block type can still add devicetree children by CAN id:
  *
  *     &robstride0 {
  *         joint0: motor@1 {

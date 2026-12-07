@@ -49,6 +49,19 @@ types:
       # the master altogether disarms whatever this says.
       command_timeout_ms: { type: u32, default: 200, min: 0, max: 60000 }
 
+      # The connection (doc/adr/0027). Read once, when the master settles the
+      # connection (CONFIGURE), into one of the bus's run-time slots; a later
+      # PARAM_SET that changes them is refused, and new values take a
+      # restart.
+      #
+      # node_id: the ODrive's CAN node_id, 0..62. 255 not connected, which
+      # leaves the instance disabled; 63 is what an unconfigured ODrive
+      # answers to and is refused. Two instances naming one node_id are both
+      # disabled. motor_thermistor: a motor thermistor is wired and
+      # configured on the ODrive, so its motor temperature is a measurement.
+      node_id: { type: u8, default: 255 }
+      motor_thermistor: { type: bool, default: false }
+
     topics:
       # The repository-wide actuator command. Changing `type` re-arms the axis
       # through idle, as the adapter did.
