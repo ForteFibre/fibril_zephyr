@@ -41,7 +41,8 @@ if(NOT FIBRIL_CCACHE_TUNING OR NOT _fibril_launcher STREQUAL "ccache")
 endif()
 
 # The user's value of a ccache setting, from the environment or ccache.conf.
-# A ccache without -k is asked through the environment only.
+# A ccache without -k (before 3.5) is asked through the environment only, so
+# a base_dir or ignore_options in its ccache.conf is still hidden.
 function(_fibril_ccache_setting out_var key env_var)
   execute_process(COMMAND ccache -k ${key}
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _value ERROR_QUIET

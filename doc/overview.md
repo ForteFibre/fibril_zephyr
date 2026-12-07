@@ -111,6 +111,10 @@ ccache は環境変数を `ccache.conf` より優先するので、利用者の�
 
 - `base_dir` が設定されていれば、それを使い、`-fdebug-prefix-map` も付けない。
 - `ignore_options` が設定されていれば、上の値を足す。
+
+`-k` の無い ccache（3.5 より前）では、環境変数だけを見る。
+この場合、`ccache.conf` の `base_dir` と `ignore_options` は、上の値に隠れる。また、`base_dir` が `ccache.conf` にしか無ければ `-fdebug-prefix-map` も付く。
+使うなら、同じ値を環境変数（`CCACHE_BASEDIR`、`CCACHE_IGNOREOPTIONS`）でも渡す。
 `-DFIBRIL_CCACHE_TUNING=OFF` を渡すと、Zephyr の launcher をそのまま使う。
 
 ## リポジトリの構成
