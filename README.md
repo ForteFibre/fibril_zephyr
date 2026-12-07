@@ -76,6 +76,7 @@ west flash
 | `rc26-odrive` | デプロイ | RC26 MainAir V01 | CAN1 の ODrive（例は R1 の 6 軸）を ROS から駆動する。`fibril_odrive_adapter` の後継。CAN1 を取り合うので `rc26-robstride` と `rc26-main` には重ねられない |
 | `rc26-main` | デプロイ | RC26 MainAir V01 | `rc26-air` の電磁弁と `rc26-robstride` のアクチュエータを、1 つのノード（`rc26_main0`）で駆動する |
 | `rc26-odom` | デプロイ | RC26 MainAir V01 | 接地エンコーダ 2 本（J11、J12）と R6093U（J25）を、自己位置推定の入力として出す（PCMainFW の後継）。`rc26-main`、`rc26-air`、`rc26-robstride` のどれにも重ねられる |
+| `rc26-odom-wt901` | デプロイ | RC26 MainAir V01 | `rc26-odom` の R6093U（J25）の代わりに、WT901（I2C、J26）を読む。`rc26-odom` とは重ねられない |
 | `miniv4-can` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）に直接つなぐ |
 | `miniv4-usb` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
 | `miniv4-md` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台までを、ロータ角、基板の qdec、RS485 の AMT21x のどれかで閉ループ制御する（CanMotorMbed の後継）。組み合わせは起動時の param で決める |
