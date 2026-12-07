@@ -799,8 +799,12 @@ USB デバイスだけが build に入ることになるので、その組み合
 gs_usb のノードが無ければ、この呼び出しは何もしない `static inline` になる。
 呼び出し側に条件分岐は要らない。
 
-VID/PID と文字列は CANnectivity の既定値に揃えてある。
-ホスト側の udev ルールや gs_usb の pid フィルタがそのまま効く。
+VID/PID と製品名は CANnectivity の既定値に揃えてある。
+ホスト側の gs_usb の pid フィルタがそのまま効く。
+製造者の文字列とシリアル番号は、既定では CANnectivity と MCU の固有 ID（hwinfo）である。
+`CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER` と `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED`、`CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL` で、機体での役割を表す文字列にできる。
+ホストの udev の規則がシリアルからインタフェースの名前を付けるとき、固有 ID では基板を替えるたびに規則を書き直すことになるが、役割の文字列なら同じイメージを書けば同じ名前になる。
+同じ文字列の基板を 1 つのホストに 2 枚つなぐと、つないだ順でしか区別できない。
 DFU と MSOSV2 記述子は持たないので、WinUSB の自動バインドや USB 経由の
 ファーム更新が要る基板は CANnectivity 本体のアプリケーションを使う。
 
