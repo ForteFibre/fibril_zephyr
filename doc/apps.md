@@ -153,6 +153,11 @@ snippets/rc26/odom/                    デプロイ snippet に重ねる自己�
 ├── snippet.yml
 └── fibril_rc26_mainair_v01.overlay    odometry ノード（J11、J12 と J25）
 
+snippets/rc26/odom-wt901/              rc26-odom のジャイロを J26 の WT901 にしたもの
+├── snippet.yml
+├── odom-wt901.conf                    CONFIG_I2C
+└── fibril_rc26_mainair_v01.overlay    odometry ノード（J11、J12 と J26）
+
 snippets/miniv4/can/
 ├── snippet.yml
 └── fibril_robomaster_miniv4.overlay   FDCAN1 を zephyr,canbus に
@@ -208,6 +213,8 @@ miniv4-4 の基板（ID スイッチが 3 bit の DIP スイッチ）では、`m
 `rc26-odom` は、自己位置推定の入力（`Odometry`）を足すデプロイ snippet で、`rc26-main`、`rc26-air`、`rc26-robstride` のどれとも重ねられる。
 `NODE_ROLE` を確保しないので、ノードの名前と node_id は、重ねた側のものになる。
 PCMainFW が担っていた、接地エンコーダ 2 本（J11、J12）と R6093U（J25）の読み出しを、そのノードに足す。
+ジャイロが J26 の WT901（I2C）の基板では、代わりに `rc26-odom-wt901` を重ねる。
+どちらも `Odometry` を確保するので、2 つは重ねられない。
 重ねる側のスキーマの `max_frames` はそのままにしてある。`Odometry` の 2 本の topic（29 B と 40 B、どちらも 10 ms）は、1 本ずつフレームを使う見込みで、`rc26-main` では 24 に対して約 16、`rc26-robstride` では 16 に対して約 15 になる。
 
 miniv4 の経路は 2 つある。

@@ -1,0 +1,37 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * A WT901 attitude sensor in the RC26 MainAir V01's gyro socket J26 (I2C4:
+ * SCL=PC6, SDA=PC7), as gyro.
+ *
+ * It names the node gyro, as r6093u.dtsi does, so a deployment takes either
+ * one; including both is a build error on the duplicate label.
+ */
+
+#ifndef FIBRIL_RC26_MAINAIR_V01_WT901_DTSI
+#define FIBRIL_RC26_MAINAIR_V01_WT901_DTSI
+
+#ifdef FIBRIL_CLAIM_I2C4
+#error "I2C4 claimed twice; the J26 gyro is one claimant"
+#endif
+#define FIBRIL_CLAIM_I2C4 1
+
+&i2c4 {
+    /* 400 kHz keeps one 24 byte read near 0.7 ms of the system work queue
+     * every 10 ms; at the board's 100 kHz default it would take 2.7 ms. The
+     * WT901 accepts 400 kHz and the board's 4.7 kOhm pull-ups reach it on
+     * the short run to J26. */
+    clock-frequency = <I2C_BITRATE_FAST>;
+    status = "okay";
+
+    /* 0x50 is the device's address as shipped. The binding's defaults: a
+     * read every 10 ms, stale after four failed reads, offline after half
+     * a second. */
+    gyro: wt901@50 {
+        compatible = "witmotion,wt901";
+        reg = <0x50>;
+    };
+};
+
+#endif /* FIBRIL_RC26_MAINAIR_V01_WT901_DTSI */
