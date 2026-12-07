@@ -16,11 +16,22 @@ RobStride のプロトコルは 29 bit 拡張 ID の classic CAN で、データ
 **CAN FD とは同じコントローラを共有できない。**
 fibril_can と同じ基板に載せる場合は、モータ用と fibril_can 用に別の FDCAN コントローラを割り当てる。
 
+### 11 bit ID のドライバとの共有
+
+11 bit 標準 ID だけを使う classic CAN のドライバ（ODrive など）とは、同じコントローラを共有できる。
+次の 2 点がこれを支える。
+
+- 受信フィルタは拡張 ID だけを受ける（`CAN_FILTER_IDE`）。標準 ID のフレームはこのドライバに届かず、このドライバの拡張 ID のフレームは相手のフィルタに掛からない。
+- `can_start()` が `-EALREADY` を返したら、起動済みとして扱う。どちらのドライバが先に初期化されても、後のドライバはそのコントローラを使える。初期化のときも、送信ワークのやり直しのときも同じである。
+
+ビットレートとサンプルポイントはコントローラの設定なので、共有する全員で揃える。
+バスの負荷は両方のドライバの合計になる。
+
 ## デバイスの構成
 
 devicetree のノードは 2 段になる。
 
-**バスノード**（`robstride,bus`）が CAN コントローラを占有し、送信タイマーと受信フィルタを持つ。
+**バスノード**（`robstride,bus`）が CAN コントローラを使い、送信タイマーと受信フィルタを持つ。
 **モータノード**（`robstride,motor`）はその子で、アクチュエータ 1 台に対応する。
 
 ```devicetree
@@ -70,6 +81,44 @@ devicetree の整数は符号なしで C に届くので、負の値は巨大な
 回転方向と減速比のプロパティは意図的に持たせていない。
 どちらも制御層が counts を物理量に直すときのスケールに畳まれるもので、スケールをドライバと制御層で分け持つと積算位置が追いにくくなる。
 
+### 実行時の枠
+
+`CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS` を 1 以上にすると、バスごとにその数の「実行時の枠」の device が加わる。
+枠は、CAN ID の無いモータの device である。
+`robstride_bus_slot()` で枠を取り、`robstride_slot_assign()` で CAN ID と機種を一度だけ当てる。
+起動時の param からモータを決める構成（[ADR 0027](../adr/0027-device-table-and-references.md)）のための仕組みである。
+
+当てるまでの枠は、何も送らず、どの受信フレームにも当たらない。
+バスのモータ一覧に入っていないためである。
+その間の呼び出しは次の値を返す。
+
+| 呼び出し | 返り値 |
+| --- | --- |
+| `motor_get_feedback()`、`robstride_get_feedback()` | `-ENODATA`（応答の無いモータと同じ） |
+| `motor_get_info()` | 0（返す値はモータによらない） |
+| ほかの `motor_*()` と `robstride_*()` | `-ENODEV` |
+
+当てた後は、同じ `reg` と `model` を持ち `max-*` を書かない子ノードと同じに扱う。
+上限は機種の上限で、`robstride_set_limits()` で狭められる。
+存在確認、ハンドシェイク、指令、feedback もすべて子ノードと同じである。
+当て直しはできず、基板を再起動するまで同じ CAN ID を使う。
+
+`robstride_slot_assign()` は次のとき断る。
+
+| 条件 | 返り値 |
+| --- | --- |
+| 枠でない device、CAN ID が 1〜127 の外か `master-can-id` と同じ、知らない機種 | `-EINVAL` |
+| すでに当てた枠 | `-EALREADY` |
+| 同じバスの子ノードか枠が、すでにその CAN ID を持つ | `-EADDRINUSE` |
+
+`robstride_slot_assign()` は、バスが動いている間に、送信ワークや受信コールバックとは別のスレッドから呼んでよい。
+枠の設定はバスのロックの中で書き、書き終えてからモータ一覧に加える。
+送信ワークと受信コールバックは一覧を通してしかモータに触れないので、加わった時点で設定は揃っている。
+
+子ノードと枠の合計は `CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS` 以下にする。
+超えるとビルドが `BUILD_ASSERT` で止まる。
+子ノードが無く枠だけのバスも作れる。子ノードも枠も無いバスはビルドが止まる。
+
 ## Kconfig
 
 `CONFIG_MOTOR` でモータドライバクラス全体を有効にする。
@@ -77,7 +126,8 @@ devicetree の整数は符号なしで C に届くので、負の値は巨大な
 
 | Kconfig | 既定 | 内容 |
 | --- | --- | --- |
-| `CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS` | 8 | 1 つのバスに登録できるモータ数 |
+| `CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS` | 8 | 1 つのバスに登録できるモータ数（子ノードと実行時の枠の合計） |
+| `CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS` | 0 | バスごとの、CAN ID を実行時に当てる枠の数 |
 | `CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS` | 5 | 指令の送信間隔。feedback の周期でもある |
 | `CONFIG_MOTOR_ROBSTRIDE_PARAM_TIMEOUT_MS` | 50 | `robstride_get_parameter()` の待ち時間 |
 | `CONFIG_MOTOR_ROBSTRIDE_VERIFY` | y | ハンドシェイクで書いた値を読み戻して確かめる |
@@ -206,6 +256,7 @@ feedback の run state が running から外れたときは、有効化の前（
 CAN トランシーバの給電がマイコンと別系統だと、モータ電源が入るまでトランシーバは RX をドミナントに張り続け、コントローラは初期化モードから出られない。
 デバッグプローブだけで基板を動かしている間はこれが通常の状態なので、`can_start()` の失敗は致命的にしない。
 バスノードの初期化は続け、送信ワークから 500 ms 間隔で `can_start()` をやり直す。
+`-EALREADY` は失敗に数えない（「11 bit ID のドライバとの共有」）。
 
 起動していないコントローラには送信しない。
 そのためモータが 1 本のバスにしかいない構成では、電源が入るまでハンドシェイクの段が 1 つも進まず、入った時点で最初から流れる。

@@ -107,6 +107,9 @@ struct robstride_bus_config
   size_t can_count;
   uint8_t master_can_id;
   uint32_t feedback_timeout_ms;
+  /* The bus's CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS motors, unassigned until
+   * robstride_slot_assign(). */
+  const struct device * const * slots;
 };
 
 struct robstride_bus_data
@@ -121,12 +124,20 @@ struct robstride_bus_data
   int64_t last_start_retry;
 };
 
+/*
+ * Written once by robstride_slot_assign() for a run-time slot, under the bus
+ * lock and before the slot joins the bus's motor list, and read-only
+ * afterwards like a devicetree child's.
+ */
 struct robstride_motor_config
 {
   const struct device * bus;
   uint8_t motor_id;
   enum robstride_model model;
   struct robstride_limits limits;
+  /* False for a run-time slot until robstride_slot_assign(). Read under the
+   * bus lock, which is what makes the fields above visible with it. */
+  bool assigned;
 };
 
 /*
@@ -565,6 +576,24 @@ static const struct device * robstride_find_motor(
   }
 
   return NULL;
+}
+
+/*
+ * Whether the motor has a CAN ID: always for a devicetree child, and for a
+ * run-time slot once robstride_slot_assign() has given it one. An unassigned
+ * slot is on no motor list, so nothing sends for it or matches a frame to it;
+ * the API calls below refuse it so that none of them sends either.
+ */
+static bool robstride_motor_assigned(const struct device * motor_dev)
+{
+  const struct robstride_motor_config * config = motor_dev->config;
+  struct robstride_bus_data * bus = config->bus->data;
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
+  const bool assigned = config->assigned;
+
+  k_spin_unlock(&bus->lock, key);
+
+  return assigned;
 }
 
 /*
@@ -1384,6 +1413,10 @@ static int robstride_motor_enable(const struct device * dev)
   struct robstride_motor_data * data = dev->data;
   k_spinlock_key_t key;
 
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
+  }
+
   key = k_spin_lock(&data->lock);
 
   if (!data->enabled) {
@@ -1415,6 +1448,10 @@ static int robstride_motor_disable(const struct device * dev)
   struct can_frame frame;
   k_spinlock_key_t key;
   int ret;
+
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
+  }
 
   key = k_spin_lock(&data->lock);
   /*
@@ -1498,6 +1535,10 @@ static int robstride_motor_get_feedback(const struct device * dev, void * feedba
 
   memset(out, 0, sizeof(*out));
 
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODATA;
+  }
+
   key = k_spin_lock(&data->lock);
 
   /*
@@ -1554,16 +1595,10 @@ static float robstride_resolve_limit(float requested, float model_limit)
   return MIN(requested, model_limit);
 }
 
-static int robstride_motor_init(const struct device * dev)
+/* What every motor needs before it can be put on a bus, a slot included. */
+static void robstride_motor_data_init(const struct device * dev)
 {
-  const struct robstride_motor_config * config = dev->config;
-  const struct robstride_model_limits * model = &robstride_model_limits[config->model];
   struct robstride_motor_data * data = dev->data;
-
-  if (!device_is_ready(config->bus)) {
-    LOG_ERR("Bus not ready for motor %u", (unsigned int)config->motor_id);
-    return -ENODEV;
-  }
 
   for (size_t i = 0; i < ARRAY_SIZE(data->tx_ctx); ++i) {
     data->tx_ctx[i].data = data;
@@ -1578,14 +1613,44 @@ static int robstride_motor_init(const struct device * dev)
 
   data->can_bus = ROBSTRIDE_CANBUS_UNKNOWN;
   data->mode = ROBSTRIDE_MODE_CURRENT;
-  /* Held to the same range as robstride_set_limits(), so the devicetree cannot
-   * put a limit on the wire that the run-time call would have rejected. */
+  k_sem_init(&data->param_sem, 0, 1);
+}
+
+/* Held to the same range as robstride_set_limits(), so the devicetree cannot
+ * put a limit on the wire that the run-time call would have rejected. */
+static void robstride_motor_resolve_limits(
+  const struct robstride_motor_config * config, struct robstride_motor_data * data)
+{
+  const struct robstride_model_limits * model = &robstride_model_limits[config->model];
+
   data->limits.current = robstride_resolve_limit(config->limits.current, model->current);
   data->limits.velocity = robstride_resolve_limit(config->limits.velocity, model->velocity);
   data->limits.torque = robstride_resolve_limit(config->limits.torque, model->torque);
-  k_sem_init(&data->param_sem, 0, 1);
+}
+
+/* Unused when no bus has a devicetree child. */
+static int __maybe_unused robstride_motor_init(const struct device * dev)
+{
+  const struct robstride_motor_config * config = dev->config;
+
+  if (!device_is_ready(config->bus)) {
+    LOG_ERR("Bus not ready for motor %u", (unsigned int)config->motor_id);
+    return -ENODEV;
+  }
+
+  robstride_motor_data_init(dev);
+  robstride_motor_resolve_limits(config, dev->data);
 
   return robstride_bus_register_motor(config->bus, dev, config->motor_id);
+}
+
+/* Unused unless CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS is set. The slot joins the
+ * bus in robstride_slot_assign(). */
+static int __maybe_unused robstride_slot_init(const struct device * dev)
+{
+  robstride_motor_data_init(dev);
+
+  return 0;
 }
 
 static const struct motor_driver_api robstride_motor_api = {
@@ -1601,14 +1666,26 @@ static bool robstride_is_motor(const struct device * dev)
   return (dev != NULL) && (dev->api == &robstride_motor_api);
 }
 
+/* -EINVAL for a device that is not a RobStride motor, -ENODEV for a run-time
+ * slot that has no CAN ID yet. */
+static int robstride_check_motor(const struct device * dev)
+{
+  if (!robstride_is_motor(dev)) {
+    return -EINVAL;
+  }
+
+  return robstride_motor_assigned(dev) ? 0 : -ENODEV;
+}
+
 static int robstride_set_target(const struct device * dev, enum robstride_mode mode, float value)
 {
   const struct robstride_motor_config * config;
   struct robstride_motor_data * data;
   k_spinlock_key_t key;
+  const int ret = robstride_check_motor(dev);
 
-  if (!robstride_is_motor(dev)) {
-    return -EINVAL;
+  if (ret != 0) {
+    return ret;
   }
 
   config = dev->config;
@@ -1678,6 +1755,10 @@ int robstride_set_motion_target(
     return -EINVAL;
   }
 
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
+  }
+
   data = dev->data;
 
   key = k_spin_lock(&data->lock);
@@ -1712,6 +1793,10 @@ int robstride_get_feedback(const struct device * dev, struct robstride_feedback 
   data = dev->data;
 
   memset(feedback, 0, sizeof(*feedback));
+
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODATA;
+  }
 
   key = k_spin_lock(&data->lock);
   feedback->position =
@@ -1761,6 +1846,10 @@ int robstride_set_limits(const struct device * dev, const struct robstride_limit
     return -EINVAL;
   }
 
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
+  }
+
   config = dev->config;
   data = dev->data;
 
@@ -1785,6 +1874,10 @@ int robstride_get_limits(const struct device * dev, struct robstride_limits * li
     return -EINVAL;
   }
 
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
+  }
+
   data = dev->data;
 
   key = k_spin_lock(&data->lock);
@@ -1803,6 +1896,10 @@ int robstride_set_mode_params(
 
   if (!robstride_is_motor(dev) || ((unsigned int)mode >= ROBSTRIDE_MODE_COUNT) || (params == NULL)) {
     return -EINVAL;
+  }
+
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
   }
 
   const float fields[] = {
@@ -1841,9 +1938,10 @@ static int robstride_send_simple(const struct device * dev, uint8_t type, uint8_
   const struct robstride_motor_config * config;
   const struct robstride_bus_config * bus_config;
   struct can_frame frame;
+  const int check = robstride_check_motor(dev);
 
-  if (!robstride_is_motor(dev)) {
-    return -EINVAL;
+  if (check != 0) {
+    return check;
   }
 
   config = dev->config;
@@ -1901,9 +1999,10 @@ int robstride_set_parameter(const struct device * dev, uint16_t index, float val
   const struct robstride_motor_config * config;
   const struct robstride_bus_config * bus_config;
   struct can_frame frame;
+  const int check = robstride_check_motor(dev);
 
-  if (!robstride_is_motor(dev)) {
-    return -EINVAL;
+  if (check != 0) {
+    return check;
   }
 
   config = dev->config;
@@ -1931,6 +2030,10 @@ int robstride_get_parameter(const struct device * dev, uint16_t index, float * v
 
   if (!robstride_is_motor(dev) || (value == NULL)) {
     return -EINVAL;
+  }
+
+  if (!robstride_motor_assigned(dev)) {
+    return -ENODEV;
   }
 
   config = dev->config;
@@ -1996,9 +2099,150 @@ int robstride_get_parameter(const struct device * dev, uint16_t index, float * v
   return 0;
 }
 
+/*
+ * A limit left out of the devicetree is carried as ROBSTRIDE_LIMIT_ABSENT and
+ * resolved against the model in robstride_motor_resolve_limits(). Naming the model table
+ * here instead would read a const array from a static initialiser, which only
+ * the common compilers accept. A run-time slot carries it for all three.
+ */
+#define ROBSTRIDE_LIMIT_ABSENT (-1.0F)
+
+/*
+ * A bus is not a motor and has no class API, but robstride_bus_slot() needs a
+ * way to reject a device that is not a RobStride bus.
+ */
+struct robstride_bus_api
+{
+  uint8_t reserved;
+};
+
+static const struct robstride_bus_api robstride_bus_api;
+
+static bool robstride_is_bus(const struct device * dev)
+{
+  return (dev != NULL) && (dev->api == &robstride_bus_api);
+}
+
+const struct device * robstride_bus_slot(const struct device * bus_dev, uint8_t index)
+{
+  if (!robstride_is_bus(bus_dev) || (index >= CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS)) {
+    return NULL;
+  }
+
+  const struct robstride_bus_config * config = bus_dev->config;
+
+  return config->slots[index];
+}
+
+int robstride_slot_assign(const struct device * dev, uint8_t motor_id, enum robstride_model model)
+{
+  if (!robstride_is_motor(dev)) {
+    return -EINVAL;
+  }
+
+  /* Only a slot's configuration lives in RAM; a devicetree child's is const. */
+  const struct robstride_motor_config * config = dev->config;
+  const struct robstride_bus_config * bus_config = config->bus->config;
+  struct robstride_motor_config * slot = NULL;
+
+  for (size_t i = 0; i < CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS; ++i) {
+    if (bus_config->slots[i] == dev) {
+      slot = (struct robstride_motor_config *)config;
+    }
+  }
+
+  if (
+    (slot == NULL) || (motor_id < 1U) || (motor_id > 127U) ||
+    (motor_id == bus_config->master_can_id) ||
+    ((unsigned int)model >= ARRAY_SIZE(robstride_model_limits))) {
+    return -EINVAL;
+  }
+
+  struct robstride_bus_data * bus = config->bus->data;
+  struct robstride_motor_data * data = dev->data;
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
+  size_t free_entry = ARRAY_SIZE(bus->motors);
+  int ret = 0;
+
+  if (slot->assigned) {
+    ret = -EALREADY;
+  } else if (robstride_find_motor(bus, motor_id) != NULL) {
+    ret = -EADDRINUSE;
+  } else {
+    for (size_t i = 0; i < ARRAY_SIZE(bus->motors); ++i) {
+      if (bus->motors[i] == NULL) {
+        free_entry = i;
+        break;
+      }
+    }
+
+    if (free_entry == ARRAY_SIZE(bus->motors)) {
+      ret = -ENOSPC;
+    }
+  }
+
+  if (ret == 0) {
+    /*
+     * The transmit work and the receive callback reach a motor only through
+     * the list. The lock keeps both of them out until it is released (one
+     * CPU: interrupts are off), so the slot is complete when they first see
+     * the entry.
+     */
+    slot->motor_id = motor_id;
+    slot->model = model;
+    slot->assigned = true;
+
+    k_spinlock_key_t data_key = k_spin_lock(&data->lock);
+
+    robstride_motor_resolve_limits(slot, data);
+    k_spin_unlock(&data->lock, data_key);
+
+    bus->motors[free_entry] = dev;
+  }
+
+  k_spin_unlock(&bus->lock, key);
+
+  return ret;
+}
+
 #define DT_DRV_COMPAT robstride_bus
 
 #define ROBSTRIDE_CAN_DEV_ELEM(idx, inst) DEVICE_DT_GET(DT_INST_PHANDLE_BY_IDX(inst, cans, idx))
+
+#if CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS > 0
+
+/* Unassigned until robstride_slot_assign(), so the configuration is in RAM. */
+#define ROBSTRIDE_SLOT_DEFINE(idx, inst)                                               \
+  static struct robstride_motor_data robstride_slot_data_##inst##_##idx;               \
+  static struct robstride_motor_config robstride_slot_config_##inst##_##idx = {        \
+    .bus = DEVICE_DT_INST_GET(inst),                                                   \
+    .limits =                                                                          \
+      {                                                                                \
+        .current = ROBSTRIDE_LIMIT_ABSENT,                                             \
+        .velocity = ROBSTRIDE_LIMIT_ABSENT,                                            \
+        .torque = ROBSTRIDE_LIMIT_ABSENT,                                              \
+      },                                                                               \
+  };                                                                                   \
+  DEVICE_DEFINE(                                                                       \
+    robstride_slot_##inst##_##idx, "robstride_" #inst "_slot" #idx, robstride_slot_init, \
+    NULL, &robstride_slot_data_##inst##_##idx, &robstride_slot_config_##inst##_##idx,  \
+    POST_KERNEL, CONFIG_MOTOR_INIT_PRIORITY, &robstride_motor_api);
+
+#define ROBSTRIDE_SLOT_REF(idx, inst) DEVICE_GET(robstride_slot_##inst##_##idx)
+
+#define ROBSTRIDE_SLOTS_DEFINE(inst)                                                   \
+  LISTIFY(CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS, ROBSTRIDE_SLOT_DEFINE, (), inst)       \
+  static const struct device * const robstride_slots_##inst[] = {                      \
+    LISTIFY(CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS, ROBSTRIDE_SLOT_REF, (, ), inst)};
+
+#define ROBSTRIDE_SLOTS_REF(inst) robstride_slots_##inst
+
+#else
+
+#define ROBSTRIDE_SLOTS_DEFINE(inst)
+#define ROBSTRIDE_SLOTS_REF(inst) NULL
+
+#endif
 
 #define ROBSTRIDE_BUS_DEFINE(inst)                                                     \
   BUILD_ASSERT(                                                                        \
@@ -2007,6 +2251,14 @@ int robstride_get_parameter(const struct device * dev, uint16_t index, float * v
   BUILD_ASSERT(                                                                        \
     IN_RANGE(DT_INST_PROP(inst, master_can_id), 0, UINT8_MAX),                         \
     "master-can-id does not fit in the low byte of the identifier");                   \
+  BUILD_ASSERT(                                                                        \
+    DT_INST_CHILD_NUM_STATUS_OKAY(inst) + CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS > 0,     \
+    "a RobStride bus needs at least one motor or CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS"); \
+  BUILD_ASSERT(                                                                        \
+    DT_INST_CHILD_NUM_STATUS_OKAY(inst) + CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS <=       \
+      CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS,                                               \
+    "more motors than CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS allows");                      \
+  ROBSTRIDE_SLOTS_DEFINE(inst)                                                         \
   static const struct device * const robstride_can_devs_##inst[] = {                   \
     LISTIFY(DT_INST_PROP_LEN(inst, cans), ROBSTRIDE_CAN_DEV_ELEM, (, ), inst)};        \
   static struct robstride_bus_data robstride_bus_data_##inst;                          \
@@ -2015,23 +2267,17 @@ int robstride_get_parameter(const struct device * dev, uint16_t index, float * v
     .can_count = DT_INST_PROP_LEN(inst, cans),                                         \
     .master_can_id = DT_INST_PROP(inst, master_can_id),                                \
     .feedback_timeout_ms = DT_INST_PROP(inst, feedback_timeout_ms),                    \
+    .slots = ROBSTRIDE_SLOTS_REF(inst),                                                \
   };                                                                                   \
   DEVICE_DT_INST_DEFINE(                                                               \
     inst, robstride_bus_init, NULL, &robstride_bus_data_##inst,                        \
-    &robstride_bus_config_##inst, POST_KERNEL, CONFIG_MOTOR_INIT_PRIORITY, NULL);
+    &robstride_bus_config_##inst, POST_KERNEL, CONFIG_MOTOR_INIT_PRIORITY,             \
+    &robstride_bus_api);
 
 DT_INST_FOREACH_STATUS_OKAY(ROBSTRIDE_BUS_DEFINE)
 
 #undef DT_DRV_COMPAT
 #define DT_DRV_COMPAT robstride_motor
-
-/*
- * A limit left out of the devicetree is carried as ROBSTRIDE_LIMIT_ABSENT and
- * resolved against the model in robstride_motor_init(). Naming the model table
- * here instead would read a const array from a static initialiser, which only
- * the common compilers accept.
- */
-#define ROBSTRIDE_LIMIT_ABSENT (-1.0F)
 
 #define ROBSTRIDE_LIMIT_INIT(inst, prop)                                                     \
   COND_CODE_1(                                                                               \
@@ -2069,6 +2315,7 @@ DT_INST_FOREACH_STATUS_OKAY(ROBSTRIDE_BUS_DEFINE)
         .velocity = ROBSTRIDE_LIMIT_INIT(inst, max_velocity_mrad_s),                        \
         .torque = ROBSTRIDE_LIMIT_INIT(inst, max_torque_mnm),                               \
       },                                                                                    \
+    .assigned = true,                                                                       \
   };                                                                                        \
   DEVICE_DT_INST_DEFINE(                                                                    \
     inst, robstride_motor_init, NULL, &robstride_motor_data_##inst,                         \
