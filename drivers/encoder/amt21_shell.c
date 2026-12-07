@@ -53,6 +53,19 @@ static const struct device * amt21_find(
     }
   }
 
+#if CONFIG_ENCODER_AMT21_RUNTIME_SLOTS > 0
+  /* Run-time slots are not devicetree children; find them through the buses. */
+  for (size_t b = 0; b < ARRAY_SIZE(amt21_buses); ++b) {
+    for (uint8_t i = 0; i < CONFIG_ENCODER_AMT21_RUNTIME_SLOTS; ++i) {
+      const struct device * dev = amt21_bus_slot(amt21_buses[b], i);
+
+      if ((dev != NULL) && (strcmp(dev->name, name) == 0)) {
+        return dev;
+      }
+    }
+  }
+#endif
+
   shell_error(sh, "%s is not an AMT21 device on this target", name);
 
   return NULL;
