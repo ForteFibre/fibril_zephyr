@@ -106,6 +106,11 @@ deb の codegen は版が runtime とずれることがある（`west.yml` は f
 
 構成の考え方と機能の足し方は [doc/apps.md](doc/apps.md) にある。
 
+ccache が入っていれば、再ビルドと `west build -p` が速くなる（`sudo apt install ccache`、`brew install ccache`）。
+Zephyr SDK でもキャッシュが効くように、このモジュールが ccache の設定を整える。
+そのため、デバッグ情報のソースのパスは、`west build` を実行した場所からの相対になる。
+詳細は [doc/overview.md](doc/overview.md) の「ccache」にある。
+
 ## ドライバ
 
 | クラス | 実装 | 文書 |

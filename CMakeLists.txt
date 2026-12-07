@@ -5,6 +5,8 @@
 # as the module CMake entry point (see zephyr/module.yml).
 
 
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/ccache.cmake)
+
 # This is needed so that custom driver classes using system calls are taken into
 # account
 zephyr_syscall_include_directories(include)
