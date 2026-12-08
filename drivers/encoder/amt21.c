@@ -560,7 +560,12 @@ static void amt21_wait_for_quiet(const struct device * bus_dev)
       break;
     }
 
-    amt21_wait_us(config->rx_quiet_period_us);
+    /* Only the rest of the window: the inter-command gap has usually used up
+     * most of it already, and waiting the whole period again would add it to
+     * every transaction.
+     */
+    amt21_wait_us(
+      (idle_us < config->rx_quiet_period_us) ? (config->rx_quiet_period_us - idle_us) : 0U);
   }
 
   k_sem_reset(&bus->rx_sem);
