@@ -802,9 +802,19 @@ gs_usb のノードが無ければ、この呼び出しは何もしない `stati
 VID/PID と製品名は CANnectivity の既定値に揃えてある。
 ホスト側の gs_usb の pid フィルタがそのまま効く。
 製造者の文字列とシリアル番号は、既定では CANnectivity と MCU の固有 ID（hwinfo）である。
-`CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER` と `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED`、`CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL` で、機体での役割を表す文字列にできる。
-ホストの udev の規則がシリアルからインタフェースの名前を付けるとき、固有 ID では基板を替えるたびに規則を書き直すことになるが、役割の文字列なら同じイメージを書けば同じ名前になる。
-同じ文字列の基板を 1 つのホストに 2 枚つなぐと、つないだ順でしか区別できない。
+製造者は `CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER` で変えられる。
+シリアル番号は、`CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_SOURCE` の選択で次の 3 つから選ぶ。
+ホストの udev の規則はシリアルからインタフェースの名前を付けるので、シリアルがホストでの名前になる。
+
+| 選択 | シリアル | 使いどころ |
+|------|----------|------------|
+| `_SERIAL_UID`（既定） | MCU の固有 ID | 名前を気にしない基板。基板を替えると名前が変わる |
+| `_SERIAL_FIXED` | `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL` の文字列（例：`main-00`） | ホストに 1 枚しかつながない、スイッチの無い基板 |
+| `_SERIAL_NODE_ID` | `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX`、`-`、node id のスイッチの値 2 桁（例：`md-01`） | 同じ基板を何枚もつなぐとき。CanMotorMbed の `<接頭辞>-<回転スイッチ>` と同じ形 |
+
+`_SERIAL_NODE_ID` は、基板に `fibril,node-id` のスイッチがある（`CONFIG_FIBRIL_NODE_ID_SWITCH`）ときだけ選べる。
+スイッチを読めなかったときは、番号を `00` にしてログに出す。
+固定の文字列の基板を 1 つのホストに 2 枚つなぐと、つないだ順でしか区別できない。
 DFU と MSOSV2 記述子は持たないので、WinUSB の自動バインドや USB 経由の
 ファーム更新が要る基板は CANnectivity 本体のアプリケーションを使う。
 

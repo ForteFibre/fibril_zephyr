@@ -54,18 +54,49 @@ config FCAN_TRANSPORT_GS_USB_MANUFACTURER
 	  udev rules match on it, so a board that replaces another adapter
 	  can keep the rules written for that one.
 
-config FCAN_TRANSPORT_GS_USB_SERIAL_FIXED
-	bool "Report a fixed USB serial number"
+choice FCAN_TRANSPORT_GS_USB_SERIAL_SOURCE
+	prompt "USB serial number"
+	default FCAN_TRANSPORT_GS_USB_SERIAL_UID
 	help
-	  Report FCAN_TRANSPORT_GS_USB_SERIAL instead of the serial number
-	  derived from the MCU's unique id. Host udev rules that name the
-	  interfaces after the serial then survive replacing the board, at
-	  the price of two boards with the same string on one host being
-	  told apart only by the order they appear.
+	  Host udev rules name the CAN interfaces after the serial number, so
+	  it decides the name the host gives this board.
+
+config FCAN_TRANSPORT_GS_USB_SERIAL_UID
+	bool "MCU unique id"
+	help
+	  The serial number derived from the MCU's unique id. Host rules that
+	  name the interface after it have to be rewritten when the board is
+	  replaced.
+
+config FCAN_TRANSPORT_GS_USB_SERIAL_FIXED
+	bool "Fixed string"
+	help
+	  Report FCAN_TRANSPORT_GS_USB_SERIAL. Host rules then survive
+	  replacing the board, at the price of two boards with the same string
+	  on one host being told apart only by the order they appear. For a
+	  board of which a host has one, such as the one that carries the
+	  robot's main bus.
+
+config FCAN_TRANSPORT_GS_USB_SERIAL_NODE_ID
+	bool "Prefix and the node id switch"
+	depends on FIBRIL_NODE_ID_SWITCH
+	help
+	  Report FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX, a hyphen and the value
+	  of the board's node id switch in two decimal digits, such as
+	  "rbms-01". Identical boards then differ only in where their switch
+	  is set, as CanMotorMbed named its boards. If the switch cannot be
+	  read, the number is 00.
+
+endchoice
 
 config FCAN_TRANSPORT_GS_USB_SERIAL
-	string "USB serial number"
+	string "USB serial number string"
 	depends on FCAN_TRANSPORT_GS_USB_SERIAL_FIXED
+	default ""
+
+config FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX
+	string "USB serial number prefix"
+	depends on FCAN_TRANSPORT_GS_USB_SERIAL_NODE_ID
 	default ""
 
 endif # FCAN_TRANSPORT_GS_USB
