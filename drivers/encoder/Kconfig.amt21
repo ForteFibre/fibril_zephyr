@@ -41,7 +41,7 @@ config ENCODER_AMT21_STATS
 	help
 	  Track a per-cause breakdown of failed transactions, exposed through
 	  amt21_get_stats() and amt21_bus_get_stats(). This costs roughly 60
-	  bytes per encoder plus 24 bytes per bus. When disabled, the counters
+	  bytes per encoder plus 32 bytes per bus. When disabled, the counters
 	  are compiled out entirely and only the aggregate error count in
 	  struct encoder_feedback remains available.
 

@@ -62,6 +62,8 @@ STM32 の UART なら `de-enable` プロパティがそれに当たる。
 
 応答が途中で切れた場合や長すぎた場合は受信を再同期し、UART が停止を報告した場合は受信を再開する。
 1 回のスキャンが `poll-interval-us` を超過したときは、通り過ぎた境界を捨てて次の境界まで待つ。
+したがって、スキャンが間隔を少しでも超えると、実際の周期は間隔の 2 倍になる。
+周期（`sample_interval_us` や `scans_skipped` から求まる値）とスキャンそのものの長さは別物で、後者はバスの統計の `last_scan_us` と `max_scan_us` で見る。
 超過ぶんをキューに積まないのでバスに追いつけない負債はたまらず、スキャンとスキャンのあいだで必ず寝るのでポーリングスレッドが下位優先度のスレッドを飢えさせることもない。
 
 1 台の失敗が他のエンコーダの読み出しを遅らせるのは、offline と判定されるまでの `offline-threshold` 回のスキャンのあいだで、その後は `offline-poll-interval-us` ごとの探索 1 回分に限られる。
@@ -153,7 +155,7 @@ STM32 の UART なら `de-enable` プロパティがそれに当たる。
 | 段階 | 有効化 | エンコーダ 1 台あたりのコスト |
 | --- | --- | --- |
 | `struct encoder_feedback.error_count` の集計値 | 常に利用可能 | 4 バイト |
-| `amt21_get_stats()` と `amt21_bus_get_stats()` による原因別カウンタ | `CONFIG_ENCODER_AMT21_STATS` | 約 60 バイト、バス 1 本あたり追加で 24 バイト |
+| `amt21_get_stats()` と `amt21_bus_get_stats()` による原因別カウンタ | `CONFIG_ENCODER_AMT21_STATS` | 約 60 バイト、バス 1 本あたり追加で 32 バイト |
 | `amt21_get_error_log()` による直近の失敗と受信した生バイト列 | `CONFIG_ENCODER_AMT21_ERROR_LOG_SIZE` | 1 エントリ 16 バイト |
 
 カウンタは 32 bit で、ラップアラウンドする。
