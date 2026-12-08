@@ -97,6 +97,13 @@ struct amt21_bus_stats
   uint32_t overrun_errors;
   /** Received bytes that did not belong to any transaction. */
   uint32_t stray_bytes;
+  /** Wall time of the most recent completed scan, in microseconds. Includes
+   *  time the poll thread spent preempted. Compare it with poll-interval-us:
+   *  scans_skipped only says that a scan overran, not by how much. */
+  uint32_t last_scan_us;
+  /** Longest completed scan since the statistics were last cleared, in
+   *  microseconds. */
+  uint32_t max_scan_us;
 };
 
 /**
