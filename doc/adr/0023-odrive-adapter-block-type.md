@@ -83,7 +83,7 @@ DUTY を使う関節ごとに値が要り、ROS 側で調整できるほうが�
 
 - PC から `odrive_can_node` と adapter の 2 つのプロセスが消える。ODrive のメッセージ型（`odrive_can`）にも依存しなくなる。
 - adapter の param は、bridge の node に `<node>.motorN.encoder_gain` の形で載る。値はそのまま使える。
-- diagnostics は `diagnostic_updater` ではなく `diagnostics` topic になる（RobstrideMotor と同じ）。
+- diagnostics は `diagnostic_updater` ではなく `diagnostics` topic（`fibril_control_msgs/msg/ODriveDiagnostics`）になる（RobstrideMotor と同じ）。
 - `feedback` の周期は adapter の 50 ms から 10 ms になる。`output` には、adapter が 0 にしていたトルクの推定値が入る。
 - ODrive 自身の `*_msg_rate_ms` で、heartbeat、encoder、iq、torques、error を出させる必要がある。どれかが止まっていると、対応する値が 0 になるか、状態機械が進まない。
 - adapter の切り替えの手順の理由は分からないままである。実機で確かめて理由が分かれば、ここを直す。

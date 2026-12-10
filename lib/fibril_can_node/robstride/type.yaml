@@ -183,7 +183,7 @@ types:
       # What the diagnostics aggregator showed on the ROS 2 side, as a plain
       # message. There is no stock ROS type for it: diagnostic_msgs carries
       # its values as a string map, which a fixed-layout frame cannot fill,
-      # so the bridge publishes this under a generated type.
+      # so it has a type of its own.
       diagnostics:
         dir: s2m
         period_us: 500000
@@ -201,6 +201,7 @@ types:
           # and how many times configuring it has been given up on since boot.
           configured: bool
           configure_failures: u32
+        ros: { type: fibril_control_msgs/msg/RobstrideDiagnostics }
 
     services:
       # Enabling also clears a latched software trip, which is what makes it

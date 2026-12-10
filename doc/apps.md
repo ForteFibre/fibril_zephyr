@@ -423,7 +423,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 ### ODrive（ODriveMotor）
 
 `ODriveMotor` は、PC の `odrive_can_node`（ros_odrive）と fibril_ros の `fibril_odrive_adapter` の組を置き換える。
-ROS からは adapter と同じに見える。モータごとに `target`（`fibril_control_msgs/msg/Target`）、`feedback`（`Feedback`）、`diagnostics` を出す。
+ROS からは adapter と同じに見える。モータごとに `target`（`fibril_control_msgs/msg/Target`）、`feedback`（`Feedback`）、`diagnostics`（`ODriveDiagnostics`）を出す。
 adapter の状態機械（キャリブレーション、closed loop、IDLE を経由するモードの切り替え、エラーからの復帰）は `lib/odrive_sequencer` に移した。
 判断の理由は [ADR 0023](adr/0023-odrive-adapter-block-type.md) にある。
 
