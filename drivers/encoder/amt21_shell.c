@@ -314,6 +314,7 @@ static int cmd_bus_stats(const struct shell * sh, size_t argc, char ** argv)
   shell_print(sh, "  framing      %u", stats.framing_errors);
   shell_print(sh, "  overrun      %u", stats.overrun_errors);
   shell_print(sh, "  stray bytes  %u", stats.stray_bytes);
+  shell_print(sh, "  scan us      %u (max %u)", stats.last_scan_us, stats.max_scan_us);
 
   return 0;
 }

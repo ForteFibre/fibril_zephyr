@@ -1230,6 +1230,27 @@ ZTEST(encoder_amt21, test_bus_stats_count_stray_bytes)
 		     "an extra byte was neither counted nor resynchronised");
 }
 
+ZTEST(encoder_amt21, test_bus_stats_time_scans_including_the_inter_command_gaps)
+{
+	struct amt21_bus_stats stats;
+	struct encoder_feedback fb;
+	/* Four encoders answer on this bus, so a scan holds at least three gaps.
+	 * Each may read one timer tick (10 us) short when rounded down.
+	 */
+	const uint32_t floor_us = 3U * (INTER_COMMAND_DELAY_US - 10U);
+
+	zassert_ok(wait_fresh(ENC14, &fb));
+	zassert_ok(amt21_bus_clear_stats(TEST_BUS));
+	wait_scans(3);
+
+	zassert_ok(amt21_bus_get_stats(TEST_BUS, &stats));
+	zassert_true(stats.last_scan_us >= floor_us, "last scan took only %u us, expected %u",
+		     stats.last_scan_us, floor_us);
+	zassert_true(stats.max_scan_us >= stats.last_scan_us,
+		     "longest scan %u us is shorter than the last one %u us", stats.max_scan_us,
+		     stats.last_scan_us);
+}
+
 #if CONFIG_ENCODER_AMT21_ERROR_LOG_SIZE > 0
 
 ZTEST(encoder_amt21, test_error_log_keeps_raw_bytes)

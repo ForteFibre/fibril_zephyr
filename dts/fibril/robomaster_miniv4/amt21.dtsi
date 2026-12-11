@@ -66,9 +66,11 @@
 
     status = "okay";
 
-    /* The binding's defaults for timing: four encoders at the default
-     * 100 us inter-command gap fit a 1 ms scan with room for a retry, which
-     * the bring-up sample's more generous values would not. */
+    /* The binding's defaults for timing. Each transaction then costs about
+     * 20 us of gap (rx-quiet-period-us, which outlasts the 10 us
+     * inter-command gap) and about 20 us of bytes, plus the transport's own
+     * overhead, so four encoders fit a 1 ms scan with room for retries. The
+     * bring-up sample's more generous values would not fit. */
     amt21_bus: amt21 {
         compatible = "cui,amt21";
         #address-cells = <1>;

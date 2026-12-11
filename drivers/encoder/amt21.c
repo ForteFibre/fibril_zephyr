@@ -567,7 +567,12 @@ static void amt21_wait_for_quiet(const struct device * bus_dev)
       break;
     }
 
-    amt21_wait_us(config->rx_quiet_period_us);
+    /* Only the rest of the window: the inter-command gap has usually used up
+     * most of it already, and waiting the whole period again would add it to
+     * every transaction.
+     */
+    amt21_wait_us(
+      (idle_us < config->rx_quiet_period_us) ? (config->rx_quiet_period_us - idle_us) : 0U);
   }
 
   k_sem_reset(&bus->rx_sem);
@@ -1035,6 +1040,10 @@ static void amt21_poll_thread(void * p1, void * p2, void * p3)
   ARG_UNUSED(p3);
 
   while (true) {
+#if AMT21_STATS_ENABLED
+    uint32_t scan_start = k_cycle_get_32();
+#endif
+
     /* The encoder list is filled in by the child devices as they initialise, so
      * a scan that starts early simply sees fewer encoders and picks up the rest
      * on the next pass.
@@ -1048,6 +1057,13 @@ static void amt21_poll_thread(void * p1, void * p2, void * p3)
     }
 
     AMT21_BUS_STAT_INC(bus, scans);
+
+#if AMT21_STATS_ENABLED
+    uint32_t scan_us = amt21_cycles_to_us(k_cycle_get_32() - scan_start);
+
+    bus->stats.last_scan_us = scan_us;
+    bus->stats.max_scan_us = MAX(bus->stats.max_scan_us, scan_us);
+#endif
 
     int64_t now = k_uptime_ticks();
 
