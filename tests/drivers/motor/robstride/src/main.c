@@ -59,8 +59,10 @@
 #define POSITION_MAX 12.56637F
 
 /* Long enough for the driver to work through every handshake step, with each
- * batch of writes read back, but shorter than the running timeout. */
-#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 16)
+ * batch of writes read back, but shorter than the running timeout. A batch is
+ * at most CONFIG_MOTOR_ROBSTRIDE_TX_QUEUE_FRAMES frames, and native_sim's
+ * 10 ms tick runs a 5 ms interval every 10 ms. */
+#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 32)
 BUILD_ASSERT(HANDSHAKE_MS < CONFIG_MOTOR_ROBSTRIDE_RUNNING_TIMEOUT_MS);
 
 /* Lower priority than the test thread, so answering the reader below does not
@@ -103,6 +105,14 @@ static size_t rx_filter_count;
 /* Makes can_send() refuse the way a controller with a full transmit queue
  * does, for the tests that check what the driver does with the refusal. */
 static atomic_t send_fails;
+
+/* Gives the fake controller a transmit queue of this many frames that empties
+ * only when the millisecond turns, the way an STM32 FDCAN with its three
+ * buffers refuses a burst queued faster than the bus takes it. 0 is no queue. */
+static atomic_t tx_queue_frames;
+static atomic_t tx_queue_refused;
+static int64_t tx_queue_ms;
+static size_t tx_queue_used;
 
 /* Makes can_send() accept the frame and then report that it never reached the
  * wire, the way a controller on a bus that nobody acknowledges does. */
@@ -283,6 +293,22 @@ static int test_fake_can_send(
 
   if (atomic_get(&send_fails) != 0) {
     return -EAGAIN;
+  }
+
+  if (atomic_get(&tx_queue_frames) != 0) {
+    const int64_t now = k_uptime_get();
+
+    if (now != tx_queue_ms) {
+      tx_queue_ms = now;
+      tx_queue_used = 0;
+    }
+
+    if (tx_queue_used >= (size_t)atomic_get(&tx_queue_frames)) {
+      atomic_inc(&tx_queue_refused);
+      return -EAGAIN;
+    }
+
+    tx_queue_used++;
   }
 
   if (captured_count < CAPTURE_MAX) {
@@ -501,6 +527,8 @@ static void before_each(void * fixture)
   fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
 
   atomic_set(&send_fails, 0);
+  atomic_set(&tx_queue_frames, 0);
+  atomic_set(&tx_queue_refused, 0);
   atomic_set(&send_completes_with_error, 0);
   atomic_set(&send_swallows_completion, 0);
   atomic_set(&send_defers_completion, 0);
@@ -654,6 +682,20 @@ ZTEST(robstride_motor, test_handshake_reads_back_the_limits_then_sets_the_target
  * a mode has values of its own is state that outlives a test, so splitting
  * them would make them depend on the execution order.
  */
+ZTEST(robstride_motor, test_two_motors_on_one_controller_both_finish_the_handshake_without_overfilling_its_queue)
+{
+  /* The STM32 FDCAN's three transmit buffers. */
+  atomic_set(&tx_queue_frames, 3);
+
+  zassert_ok(motor_enable(motor0));
+  zassert_ok(motor_enable(motor1));
+  k_msleep(HANDSHAKE_MS * 2);
+
+  zassert_not_null(find_frame(TEST_MOTOR0_ID, TYPE_ENABLE, 0), "the first motor was never enabled");
+  zassert_not_null(find_frame(TEST_MOTOR1_ID, TYPE_ENABLE, 0), "the second motor was never enabled");
+  zassert_equal(atomic_get(&tx_queue_refused), 0, "the driver queued more than the controller holds");
+}
+
 ZTEST(robstride_motor, test_mode_params_are_written_only_once_the_application_sets_them_and_again_after_a_fault)
 {
   zassert_ok(robstride_set_current(motor0, 1.0F));
@@ -1834,6 +1876,9 @@ ZTEST(robstride_motor, test_an_assigned_slot_completes_the_handshake_and_is_comm
     count_set_param(TEST_SLOT_ID, PARAM_IQ_REF) >= 2U,
     "the target goes before the enable and then as the command on every interval");
 
+  /* The simulated motor answers only the enable, which the wait above has
+   * left older than the feedback timeout. */
+  inject_feedback_in_state(TEST_SLOT_ID, ROBSTRIDE_RUN_STATE_RUNNING, 32767U, 32767U, 32767U, 250);
   zassert_ok(robstride_get_feedback(slot, &si), "the slot must take its motor's feedback");
   zassert_true(si.online);
   zassert_true(si.configured);
