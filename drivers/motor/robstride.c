@@ -44,6 +44,10 @@ LOG_MODULE_REGISTER(motor_robstride, CONFIG_MOTOR_LOG_LEVEL);
 #define ROBSTRIDE_TYPE_FAULT 0x15U
 #define ROBSTRIDE_TYPE_SAVE 0x16U
 
+/* The low byte of a get-ID reply. Every other motor-to-host type puts the
+ * master's identifier there; the reply to a get-ID puts this fixed value. */
+#define ROBSTRIDE_GET_ID_REPLY_HOST 0xFEU
+
 /* Parameter indices. */
 #define ROBSTRIDE_PARAM_RUN_MODE 0x7005U
 #define ROBSTRIDE_PARAM_IQ_REF 0x7006U
@@ -1271,8 +1275,14 @@ static void robstride_rx_callback(
   }
 
   const uint32_t id = frame->id & CAN_EXT_ID_MASK;
+  const uint8_t type = (uint8_t)((id >> 24) & 0x1FU);
+  const uint8_t host = (uint8_t)(id & 0xFFU);
 
-  if ((uint8_t)(id & 0xFFU) != config->master_can_id) {
+  if (type == ROBSTRIDE_TYPE_GET_ID) {
+    if (host != ROBSTRIDE_GET_ID_REPLY_HOST) {
+      return;
+    }
+  } else if (host != config->master_can_id) {
     return;
   }
 
@@ -1288,7 +1298,7 @@ static void robstride_rx_callback(
     return;
   }
 
-  switch ((uint8_t)((id >> 24) & 0x1FU)) {
+  switch (type) {
     case ROBSTRIDE_TYPE_FEEDBACK:
       robstride_handle_feedback(motor_dev, id, frame, (uint8_t)can_bus);
       break;
@@ -1315,11 +1325,20 @@ static int robstride_bus_init(const struct device * dev)
 {
   const struct robstride_bus_config * config = dev->config;
   struct robstride_bus_data * data = dev->data;
-  const struct can_filter filter = {
-    .id = config->master_can_id,
-    /* Every motor-to-host type puts our identifier in the low byte. */
-    .mask = 0xFFU,
-    .flags = CAN_FILTER_IDE,
+  const struct can_filter filters[] = {
+    {
+      .id = config->master_can_id,
+      /* Every motor-to-host type but the get-ID reply puts our identifier in
+       * the low byte. */
+      .mask = 0xFFU,
+      .flags = CAN_FILTER_IDE,
+    },
+    {
+      /* The get-ID reply: type 0, the motor's id in bits 15..8, 0xFE below. */
+      .id = ((uint32_t)ROBSTRIDE_TYPE_GET_ID << 24) | ROBSTRIDE_GET_ID_REPLY_HOST,
+      .mask = (0x1FUL << 24) | 0xFFU,
+      .flags = CAN_FILTER_IDE,
+    },
   };
 
   if (config->can_count > ROBSTRIDE_MAX_CANS) {
@@ -1338,12 +1357,14 @@ static int robstride_bus_init(const struct device * dev)
       return -ENODEV;
     }
 
-    const int filter_id =
-      can_add_rx_filter(config->can_devs[i], robstride_rx_callback, (void *)dev, &filter);
+    for (size_t f = 0; f < ARRAY_SIZE(filters); ++f) {
+      const int filter_id =
+        can_add_rx_filter(config->can_devs[i], robstride_rx_callback, (void *)dev, &filters[f]);
 
-    if (filter_id < 0) {
-      LOG_ERR("Failed to add RX filter on CAN bus %u (%d)", (unsigned int)i, filter_id);
-      return filter_id;
+      if (filter_id < 0) {
+        LOG_ERR("Failed to add RX filter on CAN bus %u (%d)", (unsigned int)i, filter_id);
+        return filter_id;
+      }
     }
 
     /*
