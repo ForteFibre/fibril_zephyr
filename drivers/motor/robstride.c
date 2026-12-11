@@ -1069,21 +1069,25 @@ static void robstride_retry_tx_stage(
 }
 
 /*
- * How many more frames this interval may hand to the controllers the motor
- * would be sent on: its own once it has answered, every started one before.
+ * Whether a motor's frames go out on controller c: its own once it has
+ * answered, every started one before.
  */
+static bool robstride_tx_uses_can(
+  const struct robstride_bus_data * bus, uint8_t can_bus, size_t c)
+{
+  return (can_bus == ROBSTRIDE_CANBUS_UNKNOWN) ? bus->started[c] : (c == can_bus);
+}
+
+/* How many more frames this interval may hand to every controller the motor
+ * is sent on. */
 static size_t robstride_tx_room(
   const struct robstride_bus_config * bus_config, const struct robstride_bus_data * bus,
   const size_t * budget, uint8_t can_bus)
 {
-  if (can_bus != ROBSTRIDE_CANBUS_UNKNOWN) {
-    return (can_bus < bus_config->can_count) ? budget[can_bus] : 0U;
-  }
-
   size_t room = SIZE_MAX;
 
   for (size_t c = 0; c < bus_config->can_count; ++c) {
-    if (bus->started[c]) {
+    if (robstride_tx_uses_can(bus, can_bus, c)) {
       room = MIN(room, budget[c]);
     }
   }
@@ -1163,7 +1167,7 @@ static void robstride_bus_tx_work_handler(struct k_work * work)
     k_spin_unlock(&data->lock, key);
 
     for (size_t c = 0; c < bus_config->can_count; ++c) {
-      if ((can_bus == ROBSTRIDE_CANBUS_UNKNOWN) ? bus->started[c] : (c == can_bus)) {
+      if (robstride_tx_uses_can(bus, can_bus, c)) {
         budget[c] -= MIN(budget[c], count);
       }
     }
