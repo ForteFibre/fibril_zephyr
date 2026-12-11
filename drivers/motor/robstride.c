@@ -44,6 +44,10 @@ LOG_MODULE_REGISTER(motor_robstride, CONFIG_MOTOR_LOG_LEVEL);
 #define ROBSTRIDE_TYPE_FAULT 0x15U
 #define ROBSTRIDE_TYPE_SAVE 0x16U
 
+/* The low byte of a get-ID reply. Every other motor-to-host type puts the
+ * master's identifier there; the reply to a get-ID puts this fixed value. */
+#define ROBSTRIDE_GET_ID_REPLY_HOST 0xFEU
+
 /* Parameter indices. */
 #define ROBSTRIDE_PARAM_RUN_MODE 0x7005U
 #define ROBSTRIDE_PARAM_IQ_REF 0x7006U
@@ -122,6 +126,8 @@ struct robstride_bus_data
   /* Cleared for a bus that has not been started yet; see the retry below. */
   bool started[ROBSTRIDE_MAX_CANS];
   int64_t last_start_retry;
+  /* The motor the transmit work serves first; advanced every interval. */
+  size_t tx_first;
 };
 
 /*
@@ -819,7 +825,7 @@ static void robstride_build_ref(
  */
 static size_t robstride_build_tx(
   const struct device * motor_dev, struct can_frame * frames, struct robstride_tx_ctx ** ctxs,
-  int64_t now, enum robstride_tx_stage * stage, uint16_t * slots)
+  size_t room, int64_t now, enum robstride_tx_stage * stage, uint16_t * slots)
 {
   const struct robstride_motor_config * config = motor_dev->config;
   const struct robstride_bus_config * bus_config = config->bus->config;
@@ -859,6 +865,12 @@ static size_t robstride_build_tx(
 
   if (data->param_to_verify != 0U) {
     if (!data->verify_sent) {
+      /* The reads of one batch go out together, or the deadline would start
+       * before the last of them had. */
+      if ((size_t)__builtin_popcount(data->param_to_verify) > room) {
+        return 0;
+      }
+
       for (int slot = 0; slot < ROBSTRIDE_SLOT_COUNT; ++slot) {
         if ((data->param_to_verify & BIT(slot)) == 0U) {
           continue;
@@ -900,6 +912,10 @@ static size_t robstride_build_tx(
     uint16_t batch = 0U;
 
     if ((data->param_to_write & BIT(ROBSTRIDE_SLOT_RUN_MODE)) != 0U) {
+      if (room < 2U) {
+        return 0;
+      }
+
       /*
        * The motor only accepts a new run mode while it is stopped. The stop
        * shares the run mode's context, so losing either one writes both
@@ -916,7 +932,8 @@ static size_t robstride_build_tx(
       data->enable_sent = false;
       data->running_confirmed = false;
     } else {
-      for (int slot = 0; (slot < ROBSTRIDE_SLOT_COUNT) && (count < ROBSTRIDE_TX_BURST); ++slot) {
+      for (int slot = 0; (slot < ROBSTRIDE_SLOT_COUNT) && (count < MIN(room, ROBSTRIDE_TX_BURST));
+           ++slot) {
         if ((data->param_to_write & BIT(slot)) == 0U) {
           continue;
         }
@@ -1051,26 +1068,75 @@ static void robstride_retry_tx_stage(
   }
 }
 
+/*
+ * Whether a motor's frames go out on controller c: its own once it has
+ * answered, every started one before.
+ */
+static bool robstride_tx_uses_can(
+  const struct robstride_bus_data * bus, uint8_t can_bus, size_t c)
+{
+  return (can_bus == ROBSTRIDE_CANBUS_UNKNOWN) ? bus->started[c] : (c == can_bus);
+}
+
+/* How many more frames this interval may hand to every controller the motor
+ * is sent on. */
+static size_t robstride_tx_room(
+  const struct robstride_bus_config * bus_config, const struct robstride_bus_data * bus,
+  const size_t * budget, uint8_t can_bus)
+{
+  size_t room = SIZE_MAX;
+
+  for (size_t c = 0; c < bus_config->can_count; ++c) {
+    if (robstride_tx_uses_can(bus, can_bus, c)) {
+      room = MIN(room, budget[c]);
+    }
+  }
+
+  return (room == SIZE_MAX) ? 0U : room;
+}
+
 static void robstride_bus_tx_work_handler(struct k_work * work)
 {
   struct robstride_bus_data * bus = CONTAINER_OF(work, struct robstride_bus_data, tx_work);
   const struct device * bus_dev = bus->dev;
+  const struct robstride_bus_config * bus_config = bus_dev->config;
   const int64_t now = k_uptime_get();
+  /*
+   * Frames are queued without waiting, so more than a controller's transmit
+   * queue holds in one interval are refused with -EAGAIN, and a refused frame
+   * takes its whole step back. The motor served first gets the room and the
+   * rest wait for the next interval, and which motor goes first rotates so
+   * none of them waits every time.
+   */
+  size_t budget[ROBSTRIDE_MAX_CANS];
+  const size_t first = bus->tx_first;
+  bool rotated = false;
+
+  for (size_t c = 0; c < ARRAY_SIZE(budget); ++c) {
+    budget[c] = CONFIG_MOTOR_ROBSTRIDE_TX_QUEUE_FRAMES;
+  }
 
   robstride_bus_retry_start(bus_dev);
 
-  for (size_t i = 0; i < ARRAY_SIZE(bus->motors); ++i) {
+  for (size_t n = 0; n < ARRAY_SIZE(bus->motors); ++n) {
+    const size_t i = (first + n) % ARRAY_SIZE(bus->motors);
     const struct device * motor_dev = bus->motors[i];
 
     if (motor_dev == NULL) {
       continue;
     }
 
+    /* The next interval starts with the motor after this one. */
+    if (!rotated) {
+      rotated = true;
+      bus->tx_first = (i + 1U) % ARRAY_SIZE(bus->motors);
+    }
+
     struct robstride_motor_data * data = motor_dev->data;
     struct can_frame frames[ROBSTRIDE_TX_BURST];
     struct robstride_tx_ctx * ctxs[ROBSTRIDE_TX_BURST];
-    enum robstride_tx_stage stage;
-    uint16_t slots;
+    enum robstride_tx_stage stage = ROBSTRIDE_TX_STAGE_NONE;
+    uint16_t slots = 0U;
     k_spinlock_key_t key;
     size_t count;
     bool queued = true;
@@ -1094,8 +1160,17 @@ static void robstride_bus_tx_work_handler(struct k_work * work)
     robstride_retry_param_writes(data, data->param_tx_failed);
     data->param_tx_failed = 0U;
 
-    count = robstride_build_tx(motor_dev, frames, ctxs, now, &stage, &slots);
+    const uint8_t can_bus = data->can_bus;
+    const size_t room = robstride_tx_room(bus_config, bus, budget, can_bus);
+
+    count = (room == 0U) ? 0U : robstride_build_tx(motor_dev, frames, ctxs, room, now, &stage, &slots);
     k_spin_unlock(&data->lock, key);
+
+    for (size_t c = 0; c < bus_config->can_count; ++c) {
+      if (robstride_tx_uses_can(bus, can_bus, c)) {
+        budget[c] -= MIN(budget[c], count);
+      }
+    }
 
     for (size_t f = 0; f < count; ++f) {
       if (robstride_motor_send_ctx(motor_dev, &frames[f], ctxs[f]) != 0) {
@@ -1271,8 +1346,14 @@ static void robstride_rx_callback(
   }
 
   const uint32_t id = frame->id & CAN_EXT_ID_MASK;
+  const uint8_t type = (uint8_t)((id >> 24) & 0x1FU);
+  const uint8_t host = (uint8_t)(id & 0xFFU);
 
-  if ((uint8_t)(id & 0xFFU) != config->master_can_id) {
+  if (type == ROBSTRIDE_TYPE_GET_ID) {
+    if (host != ROBSTRIDE_GET_ID_REPLY_HOST) {
+      return;
+    }
+  } else if (host != config->master_can_id) {
     return;
   }
 
@@ -1288,7 +1369,7 @@ static void robstride_rx_callback(
     return;
   }
 
-  switch ((uint8_t)((id >> 24) & 0x1FU)) {
+  switch (type) {
     case ROBSTRIDE_TYPE_FEEDBACK:
       robstride_handle_feedback(motor_dev, id, frame, (uint8_t)can_bus);
       break;
@@ -1315,11 +1396,20 @@ static int robstride_bus_init(const struct device * dev)
 {
   const struct robstride_bus_config * config = dev->config;
   struct robstride_bus_data * data = dev->data;
-  const struct can_filter filter = {
-    .id = config->master_can_id,
-    /* Every motor-to-host type puts our identifier in the low byte. */
-    .mask = 0xFFU,
-    .flags = CAN_FILTER_IDE,
+  const struct can_filter filters[] = {
+    {
+      .id = config->master_can_id,
+      /* Every motor-to-host type but the get-ID reply puts our identifier in
+       * the low byte. */
+      .mask = 0xFFU,
+      .flags = CAN_FILTER_IDE,
+    },
+    {
+      /* The get-ID reply: type 0, the motor's id in bits 15..8, 0xFE below. */
+      .id = ((uint32_t)ROBSTRIDE_TYPE_GET_ID << 24) | ROBSTRIDE_GET_ID_REPLY_HOST,
+      .mask = (0x1FUL << 24) | 0xFFU,
+      .flags = CAN_FILTER_IDE,
+    },
   };
 
   if (config->can_count > ROBSTRIDE_MAX_CANS) {
@@ -1338,12 +1428,14 @@ static int robstride_bus_init(const struct device * dev)
       return -ENODEV;
     }
 
-    const int filter_id =
-      can_add_rx_filter(config->can_devs[i], robstride_rx_callback, (void *)dev, &filter);
+    for (size_t f = 0; f < ARRAY_SIZE(filters); ++f) {
+      const int filter_id =
+        can_add_rx_filter(config->can_devs[i], robstride_rx_callback, (void *)dev, &filters[f]);
 
-    if (filter_id < 0) {
-      LOG_ERR("Failed to add RX filter on CAN bus %u (%d)", (unsigned int)i, filter_id);
-      return filter_id;
+      if (filter_id < 0) {
+        LOG_ERR("Failed to add RX filter on CAN bus %u (%d)", (unsigned int)i, filter_id);
+        return filter_id;
+      }
     }
 
     /*

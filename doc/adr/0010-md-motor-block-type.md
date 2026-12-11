@@ -51,8 +51,10 @@ PID が奇関数なので、host で指令と feedback に ±1 を掛けてい�
 
 `can_md_controller` は `JointTrajectoryPoint` の 1 点を、位置（カスケード）、速度の FF、duty の FF（`accel_ff_gain × 加速度`）に分けて送っていた。
 node がこれを直接受け、同じ分け方で制御のコアに渡す。
-スキーマは 3 つの配列を長さ 1 で宣言するので、どの配列も 1 要素以上埋める必要がある。
-`can_md_controller` では速度と加速度を省略できたが、ここでは省略すると bridge が捨てる。
+`effort` は duty のフィードフォワードとして `accel_ff_gain × 加速度` に足す（向きは `feedback.output` と同じ）。
+重力のように master が分かっている負荷を、積分が溜まるのを待たずに打ち消すためである。
+スキーマは 4 つの配列を長さ 1 で宣言するので、どの配列も 1 要素以上埋める必要がある。
+`can_md_controller` では速度、加速度、effort を省略できたが、ここでは省略すると bridge が捨てる。
 
 FF は 100 ms で切れる（ADR 0009）ので、trajectory は流し続ける。
 

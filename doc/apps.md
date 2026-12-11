@@ -363,7 +363,8 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 ただし次の点が違う。判断の理由は [ADR 0010](adr/0010-md-motor-block-type.md) にある。
 
 - param は bridge の node に `<node>.motorN.velocity.kp` の形で載る。`can_md_controller` は自分の node に `motorN.velocity.kp` を持っていた。
-- `trajectory`（`JointTrajectoryPoint`）は `positions`、`velocities`、`accelerations` をどれも 1 要素以上埋める。短い配列のメッセージは bridge が捨てる。
+- `trajectory`（`JointTrajectoryPoint`）は `positions`、`velocities`、`accelerations`、`effort` をどれも 1 要素以上埋める。短い配列のメッセージは bridge が捨てる。
+- `trajectory` の `effort` は duty のフィードフォワードで、`accel_ff_gain × 加速度` に足す。向きは `feedback.output` と同じ。重力のように master が分かっている負荷を打ち消すのに使い、負荷が無ければ 0 を入れる。`can_md_controller` には無かった。
 - `invert`、`use_cascade_position`、`accel_ff_gain` は node 側の param になった。`can_md_controller` は host で処理していた。
 - `encoder.offset` は `encoder/offset` になった。`can_md_controller` は起動時に 1 回だけ位置をずらしていたが、ここでは位置から常に差し引くので、エンコーダが外れて位置を作り直した後も原点が保たれる。
 - `trigger`（`WaitSensorTrigger`）は、待つ時間に上限が無い。`can_md_controller` と同じく、`trigger_cancel` か 2 回目の `trigger` で `success=false` で終わる。加えて、master がノードを止めたとき（STOP、再 DISCOVER）にも終わる。`adc/direction` の 2 は、`can_md_controller` では一致しない値だったが、ここではどちらの向きでも一致する。
@@ -422,7 +423,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 ### ODrive（ODriveMotor）
 
 `ODriveMotor` は、PC の `odrive_can_node`（ros_odrive）と fibril_ros の `fibril_odrive_adapter` の組を置き換える。
-ROS からは adapter と同じに見える。モータごとに `target`（`fibril_control_msgs/msg/Target`）、`feedback`（`Feedback`）、`diagnostics` を出す。
+ROS からは adapter と同じに見える。モータごとに `target`（`fibril_control_msgs/msg/Target`）、`feedback`（`Feedback`）、`diagnostics`（`ODriveDiagnostics`）を出す。
 adapter の状態機械（キャリブレーション、closed loop、IDLE を経由するモードの切り替え、エラーからの復帰）は `lib/odrive_sequencer` に移した。
 判断の理由は [ADR 0023](adr/0023-odrive-adapter-block-type.md) にある。
 
