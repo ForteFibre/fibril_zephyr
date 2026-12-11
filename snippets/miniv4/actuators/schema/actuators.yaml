@@ -1,0 +1,24 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# Who a Mini V4 driving RobStride actuators and ODrives is on the bus.
+#
+# `{i}` in the node name is replaced with the node id at startup, so this file
+# describes a role rather than one board. What the node runs is said once, in
+# the overlay.
+
+node: actuator{i}
+protocol: 2
+
+options:
+  allocation: static
+
+limits:
+  # Four RobstrideMotor (target, motion_target, feedback, diagnostics) and
+  # four ODriveMotor (target, feedback, diagnostics): 28 topics. The codegen's
+  # frame budget in the .report.txt says how close it is.
+  max_frames: 40
+  max_copy_entries: 256
+  # A RobstrideMotor service fits a single frame; ODriveMotor has none.
+  service_buffer: 0
+  service_reassembly: 1

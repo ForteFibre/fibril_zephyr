@@ -17,10 +17,26 @@ config MOTOR_ODRIVE_MAX_AXES
 	range 1 16
 	help
 	  Size of the registration table of one bus node. Each entry is a
-	  pointer. The driver adds one hardware receive filter per axis, so this
-	  is also bounded by what the controller offers. Axes beyond the
-	  controller's TX mailboxes take turns being left out of a command
-	  interval.
+	  pointer. Devicetree children and MOTOR_ODRIVE_RUNTIME_SLOTS together
+	  must fit. The driver adds one hardware receive filter per axis on
+	  every controller of the bus, so this is also bounded by what each
+	  controller offers. Axes beyond the controller's TX mailboxes take
+	  turns being left out of a command interval.
+
+config MOTOR_ODRIVE_RUNTIME_SLOTS
+	int "Axes per ODrive bus whose node ID is set at run time"
+	default 0
+	range 0 16
+	help
+	  Axis devices each bus defines with no node ID, beside its devicetree
+	  child nodes. odrive_slot_assign() gives one its node ID once, after
+	  which the bus drives it like a child node. For a deployment that
+	  reads the node IDs from parameters at start-up
+	  (doc/adr/0027-device-table-and-references.md).
+
+	  Children and slots together must fit MOTOR_ODRIVE_MAX_AXES. Each
+	  slot costs one axis device's data, assigned or not; it adds receive
+	  filters only once assigned.
 
 config MOTOR_ODRIVE_TX_INTERVAL_MS
 	int "Command interval in milliseconds"

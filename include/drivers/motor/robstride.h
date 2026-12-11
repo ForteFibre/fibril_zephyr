@@ -37,6 +37,14 @@ extern "C" {
  * the driver stop the motor, write the new mode and its parameters, read them
  * back and enable it again, which takes several command intervals.
  *
+ * A bus can also carry run-time slots (@ref robstride_bus_slot): motor devices
+ * with no CAN ID until @ref robstride_slot_assign gives them one. Until then a
+ * slot sends nothing. The calls in this file and @ref motor_enable,
+ * @ref motor_disable and @ref motor_set_output return @c -ENODEV for it;
+ * @ref robstride_get_feedback and @ref motor_get_feedback return @c -ENODATA,
+ * as for a motor that has not answered; @ref motor_get_info succeeds, since
+ * nothing it reports depends on the motor.
+ *
  * @defgroup motor_robstride RobStride driver
  * @ingroup motor_interface
  * @{
@@ -206,6 +214,7 @@ struct robstride_feedback
  * @param position Position in rad, clamped to +-4 pi.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_position(const struct device * dev, float position);
 
@@ -219,6 +228,7 @@ int robstride_set_position(const struct device * dev, float position);
  * @param position Position in rad, clamped to +-4 pi.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_position_csp(const struct device * dev, float position);
 
@@ -229,6 +239,7 @@ int robstride_set_position_csp(const struct device * dev, float position);
  * @param velocity Velocity in rad/s, clamped to the model limit.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_velocity(const struct device * dev, float velocity);
 
@@ -239,6 +250,7 @@ int robstride_set_velocity(const struct device * dev, float velocity);
  * @param current Quadrature current in A, clamped to the model limit.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_current(const struct device * dev, float current);
 
@@ -249,6 +261,7 @@ int robstride_set_current(const struct device * dev, float current);
  * @param target Target to apply. Each field is clamped to its own range.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p target is NULL.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_motion_target(
   const struct device * dev, const struct robstride_motion_target * target);
@@ -262,7 +275,8 @@ int robstride_set_motion_target(
  * @param feedback Destination for the measurements.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p feedback is NULL.
- * @retval -ENODATA The motor has not answered yet.
+ * @retval -ENODATA The motor has not answered yet, or @p dev is a run-time
+ *                  slot that has no CAN ID yet.
  * @retval -EAGAIN The motor is online but holds no measurement to report: no
  *                 feedback frame has arrived within the configured timeout, or
  *                 none has arrived at all because the motor has only answered
@@ -280,6 +294,7 @@ int robstride_get_feedback(const struct device * dev, struct robstride_feedback 
  * @param limits Limits to apply. Each field is clamped to the model limit.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p limits is NULL.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_limits(const struct device * dev, const struct robstride_limits * limits);
 
@@ -296,6 +311,7 @@ int robstride_set_limits(const struct device * dev, const struct robstride_limit
  * @param limits Destination for the limits.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p limits is NULL.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_get_limits(const struct device * dev, struct robstride_limits * limits);
 
@@ -314,6 +330,7 @@ int robstride_get_limits(const struct device * dev, struct robstride_limits * li
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, @p mode is not a mode,
  *                 @p params is NULL, or a field is negative or not a number.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  */
 int robstride_set_mode_params(
   const struct device * dev, enum robstride_mode mode, const struct robstride_mode_params * params);
@@ -327,6 +344,7 @@ int robstride_set_mode_params(
  * @param dev RobStride motor device instance.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  * @retval negative_errno The frame could not be queued.
  */
 int robstride_set_zero(const struct device * dev);
@@ -337,6 +355,7 @@ int robstride_set_zero(const struct device * dev);
  * @param dev RobStride motor device instance.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  * @retval negative_errno The frame could not be queued.
  */
 int robstride_save_parameters(const struct device * dev);
@@ -356,6 +375,7 @@ int robstride_save_parameters(const struct device * dev);
  * @param dev RobStride motor device instance.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  * @retval negative_errno The frame could not be queued.
  */
 int robstride_clear_faults(const struct device * dev);
@@ -375,6 +395,7 @@ int robstride_clear_faults(const struct device * dev);
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p value cannot be
  *                 carried by this index.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  * @retval negative_errno The frame could not be queued.
  */
 int robstride_set_parameter(const struct device * dev, uint16_t index, float value);
@@ -390,6 +411,7 @@ int robstride_set_parameter(const struct device * dev, uint16_t index, float val
  * @param value Destination for the value.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not a RobStride motor, or @p value is NULL.
+ * @retval -ENODEV @p dev is a run-time slot that has no CAN ID yet.
  * @retval -ETIMEDOUT The motor did not answer in time.
  * @retval -EBUSY Another read of this motor is already in flight. A read holds
  *                the motor from the call until it returns, so this is reported
@@ -404,6 +426,48 @@ int robstride_set_parameter(const struct device * dev, uint16_t index, float val
  * @retval negative_errno The request could not be queued.
  */
 int robstride_get_parameter(const struct device * dev, uint16_t index, float * value);
+
+/**
+ * @brief One of the bus's motors whose CAN ID is set at run time.
+ *
+ * Each bus has ``CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS`` of them besides its
+ * devicetree child nodes. A slot is a motor-class device with no CAN ID: it
+ * sends nothing and matches no received frame until
+ * @ref robstride_slot_assign gives it one.
+ *
+ * @param bus_dev RobStride bus device instance (``robstride,bus``).
+ * @param index Slot number, from 0.
+ * @return The slot's device, or NULL when @p bus_dev is not a RobStride bus or
+ *         @p index is not below ``CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS``.
+ */
+const struct device * robstride_bus_slot(const struct device * bus_dev, uint8_t index);
+
+/**
+ * @brief Give a run-time slot its motor.
+ *
+ * Once only: a slot keeps its CAN ID and model until the board restarts.
+ * From the call on, the slot behaves as a devicetree child with the same
+ * ``reg`` and ``model`` and no ``max-*`` properties: its limits are the
+ * model's, and @ref robstride_set_limits can narrow them as for any motor.
+ * The bus starts probing it on its next command interval.
+ *
+ * Safe to call from any thread while the bus is running.
+ *
+ * @param dev A slot from @ref robstride_bus_slot.
+ * @param motor_id The motor's CAN ID, 1 to 127.
+ * @param model The actuator model, which fixes the ranges the commands and
+ *        the feedback are scaled to.
+ * @retval 0 Success.
+ * @retval -EINVAL @p dev is not a slot, @p motor_id is outside 1 to 127 or
+ *                 equal to the bus's ``master-can-id``, or @p model is not a
+ *                 model the driver knows.
+ * @retval -EALREADY The slot was assigned before.
+ * @retval -EADDRINUSE Another motor on the bus has @p motor_id.
+ * @retval -ENOSPC The bus's motor table is full. The build checks that
+ *                 children and slots fit ``CONFIG_MOTOR_ROBSTRIDE_MAX_MOTORS``,
+ *                 so this does not happen.
+ */
+int robstride_slot_assign(const struct device * dev, uint8_t motor_id, enum robstride_model model);
 
 /** @} */
 

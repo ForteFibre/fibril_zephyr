@@ -1,0 +1,75 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The Mini V4's two motor ports, MOTCAN0 (FDCAN2) and MOTCAN1 (FDCAN3), as one
+ * RobStride bus and one ODrive bus that both span the two controllers. An
+ * actuator answers on whichever port its cable is in, and each driver learns
+ * which one from its first reply, so the cables can go either way round.
+ * RobStride frames carry 29-bit identifiers and CANSimple 11-bit ones, so the
+ * two drivers' receive filters never take each other's frames.
+ *
+ * Classic CAN only, no data phase. The bitrate here is what the controllers
+ * start at; the Devices parameter actuator_can/bitrate sets the one they run
+ * at, before any actuator is assigned. Every actuator on the two ports has to
+ * be set to it.
+ *
+ * No actuator is defined here. The RobstrideMotor and ODriveMotor parameters
+ * assign them to the buses' run-time slots (doc/adr/0027).
+ *
+ * The RoboMaster buses (robomaster.dtsi) take the same two controllers, so an
+ * image carries one or the other; the claims below turn both into a build
+ * error.
+ */
+
+#ifndef FIBRIL_MINIV4_ACTUATORS_DTSI
+#define FIBRIL_MINIV4_ACTUATORS_DTSI
+
+#include <fibril/can-bitrate.h>
+
+#ifdef FIBRIL_CLAIM_FDCAN2
+#error "FDCAN2 claimed twice; the actuator ports are one claimant"
+#endif
+#define FIBRIL_CLAIM_FDCAN2 1
+
+#ifdef FIBRIL_CLAIM_FDCAN3
+#error "FDCAN3 claimed twice; the actuator ports are one claimant"
+#endif
+#define FIBRIL_CLAIM_FDCAN3 1
+
+&fdcan2 {
+    status = "okay";
+    bitrate = <FIBRIL_ACTUATOR_CAN_BITRATE>;
+};
+
+&fdcan3 {
+    status = "okay";
+    bitrate = <FIBRIL_ACTUATOR_CAN_BITRATE>;
+};
+
+/ {
+    robstride0: robstride-bus {
+        compatible = "robstride,bus";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        cans = <&fdcan2 &fdcan3>;
+
+        /* Must differ from every actuator's CAN ID; the receive filter keys
+         * on it. 0xfd is what the ROS 2 host implementation defaults to, so
+         * an actuator moved between the two needs no reconfiguration. */
+        master-can-id = <0xfd>;
+
+        /* Feedback arrives as the reply to each command, which the driver
+         * sends every 5 ms. */
+        feedback-timeout-ms = <100>;
+    };
+
+    odrive0: odrive-bus {
+        compatible = "odrive,bus";
+        #address-cells = <1>;
+        #size-cells = <0>;
+        cans = <&fdcan2 &fdcan3>;
+    };
+};
+
+#endif /* FIBRIL_MINIV4_ACTUATORS_DTSI */

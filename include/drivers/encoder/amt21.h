@@ -206,14 +206,18 @@ const struct device * amt21_bus_slot(const struct device * bus_dev, uint8_t inde
  * @param node_addr The encoder's node address, a multiple of 4 up to 0xFC.
  * @param resolution Single-turn resolution in bits, 12 or 14.
  * @param multiturn Whether the encoder counts turns.
+ * @param centered Start between minus and plus half a revolution of the zero
+ *        point, as the ``centered`` property. Single-turn only.
  * @retval 0 Success.
- * @retval -EINVAL @p dev is not a slot, or an argument is out of range.
+ * @retval -EINVAL @p dev is not a slot, or an argument is out of range, or
+ *         both @p multiturn and @p centered are set.
  * @retval -EALREADY The slot was assigned before.
  * @retval -EADDRINUSE Another encoder on the bus has @p node_addr.
  * @retval -ENOMEM The bus has no room left in its poll list.
  */
 int amt21_slot_assign(
-  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn);
+  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn,
+  bool centered);
 
 /** @} */
 

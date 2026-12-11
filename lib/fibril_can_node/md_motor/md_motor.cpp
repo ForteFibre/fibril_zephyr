@@ -151,6 +151,10 @@ struct motor_state
   /* Parameters the control core does not hold, read with the rest. */
   float sign;
   float encoder_gain;
+  /* encoder/offset in counts, after the flips; 0 while encoder/gain is 0. */
+  int64_t offset_counts;
+  /* encoder/offset moved the position: the next sample reads as invalid. */
+  bool offset_moved;
   float accel_ff_gain;
   bool cascade;
   uint8_t adc_port;
@@ -233,6 +237,16 @@ static void apply_params(uint8_t inst)
 
   s->sign = m.param_invert() ? -1.0F : 1.0F;
   s->encoder_gain = m.param_encoder__gain();
+
+  const float offset = m.param_encoder__offset();
+  const int64_t offset_counts = ((s->encoder_gain != 0.0F) && std::isfinite(offset))
+                                  ? (int64_t)std::llround(offset / s->encoder_gain)
+                                  : 0;
+
+  if (offset_counts != s->offset_counts) {
+    s->offset_counts = offset_counts;
+    s->offset_moved = true;
+  }
   s->accel_ff_gain = m.param_accel_ff_gain();
   s->cascade = m.param_use_cascade_position();
   s->adc_port = m.param_adc__port();
@@ -303,11 +317,21 @@ static motor_control::EncoderSample sample_encoder(uint8_t inst)
     return {false, 0, 0.0F};
   }
 
+  /* Before the first sample nothing follows the old position, so there is
+   * nothing to stop. */
+  if (s->offset_moved) {
+    s->offset_moved = false;
+    if (s->encoder_valid) {
+      LOG_WRN("motor %u: encoder/offset changed, output stopped", inst);
+      return {false, 0, 0.0F};
+    }
+  }
+
   const bool inverted = (s->sign < 0.0F) != s->conn.encoder_invert;
 
   return {
     true,
-    inverted ? -fb.position : fb.position,
+    (inverted ? -fb.position : fb.position) - s->offset_counts,
     inverted ? -(float)fb.velocity : (float)fb.velocity,
   };
 }
@@ -325,9 +349,12 @@ static void reset_encoder_position(uint8_t inst, bool offset, float value)
     return;
   }
 
-  /* User units back to raw counts, undoing the flips as the sample does. */
+  /* User units back to raw counts, undoing the offset and the flips as the
+   * sample does. A shift moves the position alone, so the offset stays out. */
   const float flip = (s->conn.encoder_invert ? -1.0F : 1.0F) * s->sign;
-  const int64_t counts = (int64_t)std::llround(value * flip / s->encoder_gain);
+  const int64_t target = (int64_t)std::llround(value / s->encoder_gain) +
+                         (offset ? 0 : s->offset_counts);
+  const int64_t counts = (flip < 0.0F) ? -target : target;
   const struct device * encoder = s->conn.encoder;
 
   if (!offset) {

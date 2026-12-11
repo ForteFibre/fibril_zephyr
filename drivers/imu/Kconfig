@@ -17,6 +17,7 @@ source "subsys/logging/Kconfig.template.log_config"
 
 # zephyr-keep-sorted-start
 rsource "Kconfig.r6093u"
+rsource "Kconfig.wt901"
 
 # zephyr-keep-sorted-stop
 

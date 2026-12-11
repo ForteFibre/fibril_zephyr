@@ -36,7 +36,7 @@ west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-air
 | 層 | 決めるもの | 例 |
 | --- | --- | --- |
 | トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv4-can`、`miniv4-usb` |
-| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md` |
+| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md`、`miniv4-actuators` |
 
 RC26 MainAir には必ず USB の CAN が載り、電磁弁やエンコーダは搭載の有無が変わる。
 経路を別の層に括り出しておくと、機能の増減がデプロイ snippet 1 つの中で閉じる。
@@ -108,7 +108,7 @@ overlay はすべて 1 回のプリプロセッサの実行に並ぶので、`-S
 
 | 確保する名前 | 確保する側 |
 | --- | --- |
-| `NODE_ROLE` | `CONFIG_FIBRIL_NODE_SCHEMA` を決めるデプロイ snippet（`*-md-*`、`rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`） |
+| `NODE_ROLE` | `CONFIG_FIBRIL_NODE_SCHEMA` を決めるデプロイ snippet（`*-md-*`、`rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-actuators`） |
 | `FCAN_MD_MOTOR`、`FCAN_ADC_PORT`、`FCAN_SOLENOID`、`FCAN_ROBSTRIDE`、`FCAN_ODOMETRY` | その `fibril,fcan-*` のノードを書く snippet |
 | `TIM<n>` | qdec の入力の断片（miniv4 と rc26_mainair_v01 の `qdec-encN.dtsi`）。PWM などで timer を使う断片も確保する |
 | `FDCAN<n>` | CAN コントローラを使う断片と snippet（RoboMaster のバス、経路、RobStride） |
@@ -133,25 +133,30 @@ snippets/rc26/air/
 
 snippets/rc26/robstride/
 ├── snippet.yml
-├── robstride.conf                     CONFIG_FIBRIL_NODE_SCHEMA と node_id
-├── fibril_rc26_mainair_v01.overlay    アクチュエータと fcan-robstride ノード
+├── robstride.conf                     CONFIG_FIBRIL_NODE_SCHEMA、node_id、実行時の枠
+├── fibril_rc26_mainair_v01.overlay    fcan-robstride ノード
 └── schema/robstride.yaml              node と limits
 
 snippets/rc26/odrive/
 ├── snippet.yml
-├── odrive.conf                        CONFIG_FIBRIL_NODE_SCHEMA と node_id
-├── fibril_rc26_mainair_v01.overlay    ODrive の軸と fcan-odrive ノード
+├── odrive.conf                        CONFIG_FIBRIL_NODE_SCHEMA、node_id、実行時の枠
+├── fibril_rc26_mainair_v01.overlay    fcan-odrive ノード
 └── schema/odrive.yaml                 node と limits
 
 snippets/rc26/main/                    rc26-air と rc26-robstride を 1 つのノードにしたもの
 ├── snippet.yml
-├── main.conf                          CONFIG_FIBRIL_NODE_SCHEMA と node_id
-├── fibril_rc26_mainair_v01.overlay    電磁弁、アクチュエータ、両方の機能ノード
+├── main.conf                          CONFIG_FIBRIL_NODE_SCHEMA、node_id、RobStride の実行時の枠
+├── fibril_rc26_mainair_v01.overlay    電磁弁と、両方の機能ノード
 └── schema/main.yaml                   node と limits
 
 snippets/rc26/odom/                    デプロイ snippet に重ねる自己位置推定の入力
 ├── snippet.yml
 └── fibril_rc26_mainair_v01.overlay    odometry ノード（J11、J12 と J25）
+
+snippets/rc26/odom-wt901/              rc26-odom のジャイロを J26 の WT901 にしたもの
+├── snippet.yml
+├── odom-wt901.conf                    CONFIG_I2C
+└── fibril_rc26_mainair_v01.overlay    odometry ノード（J11、J12 と J26）
 
 snippets/miniv4/can/
 ├── snippet.yml
@@ -174,22 +179,42 @@ snippets/miniv4/md/
 snippets/miniv4/adc/
 ├── snippet.yml
 └── fibril_robomaster_miniv4.overlay   adc_port ノード（基板で固定の 13 ポート）
+
+snippets/miniv4/actuators/             RobStride と ODrive を、2 つのモータ用ポートのどちらにでも
+├── snippet.yml
+├── actuators.conf                     CONFIG_FIBRIL_NODE_SCHEMA、インスタンスと実行時の枠（各 4）
+├── fibril_robomaster_miniv4.overlay   fcan_devices（actuator-cans）、fcan-robstride、fcan-odrive
+└── schema/actuators.yaml              node と limits
+
+snippets/miniv4/4/                     miniv4-4 の基板。node_id を 3 bit の DIP スイッチから読む
+├── snippet.yml
+└── fibril_robomaster_miniv4.overlay   rotary_id の gpios を DIP1〜3 に替える
 ```
 
 `rc26-main` は、`rc26-air` の電磁弁と `rc26-robstride` のアクチュエータを、1 つのノード `rc26_main{i}`（node_id 0x00）に載せる。
 1 つのイメージが名乗れるノードは 1 つなので、2 つのデプロイ snippet は重ねられない。両方を載せるときは、両方の `fibril,fcan-*` ノードを書いた 3 つ目の snippet を選ぶ。
 3 つとも `NODE_ROLE` を確保するので、どれか 1 つだけを選ぶ。
-RobStride のバスは `dts/fibril/rc26_mainair_v01/robstride.dtsi` の断片を共有し、電磁弁の配線とモータは各 overlay に書く。
+RobStride のバスは `dts/fibril/rc26_mainair_v01/robstride.dtsi` の断片を共有し、電磁弁の配線は各 overlay に書く。どのアクチュエータが付いているかは param で決める（下の「RobStride と ODrive の接続の param」）。
 
 `rc26-odrive` は、CAN1 に ODrive をつなぐデプロイ snippet で、ノード `rc26_odrive{i}`（node_id 0x22）になる。
 ODrive のバスは `dts/fibril/rc26_mainair_v01/odrive.dtsi` にある。
 MainAir V01 の FDCAN は 2 本で、fibril_can が CAN0 を、RobStride が CAN1 を使う。
 ODrive も CAN1 を使うので、`rc26-robstride` と `rc26-main` とは `FDCAN2` の確保でぶつかり、ビルドが止まる。
-overlay の例は R1 の steering と extend の 6 軸（node_id 0〜5）で、1 本のバスに載る。ドライバのバスあたりの上限（`CONFIG_MOTOR_ODRIVE_MAX_AXES`）は既定が 4 なので、`odrive.conf` で 6 に上げている。
+`odrive.conf` は、実行時の枠を 6 にしている（R1 の steering と extend の 6 軸が 1 本のバスに載っていた）。ドライバのバスあたりの上限（`CONFIG_MOTOR_ODRIVE_MAX_AXES`）は既定が 4 なので、6 に上げている。
+
+`miniv4-actuators` は、Mini V4 の 2 つのモータ用ポート（MOTCAN0 = FDCAN2、MOTCAN1 = FDCAN3）に RobStride と ODrive をつなぐデプロイ snippet で、ノード `actuator{i}` になる。
+RobStride のバスと ODrive のバスは、どちらも 2 つのコントローラにまたがる（`dts/fibril/robomaster_miniv4/actuators.dtsi`）。
+どちらの機器も、ケーブルをどちらのポートに挿してもよい。ドライバは、機器が最初に返事をしたポートを覚える。
+RobStride は 29 bit、ODrive（CANSimple）は 11 bit の ID だけを使うので、2 つのドライバは互いのフレームを受けない。
+2 つのポートは同じビットレートで、機器表の `actuator_can/bitrate` で決める。
+RoboMaster のバス（`miniv4-md`）と同じコントローラを使うので、`miniv4-md` とは重ねられない。
+miniv4-4 の基板（ID スイッチが 3 bit の DIP スイッチ）では、`miniv4-4` も重ねる。
 
 `rc26-odom` は、自己位置推定の入力（`Odometry`）を足すデプロイ snippet で、`rc26-main`、`rc26-air`、`rc26-robstride` のどれとも重ねられる。
 `NODE_ROLE` を確保しないので、ノードの名前と node_id は、重ねた側のものになる。
 PCMainFW が担っていた、接地エンコーダ 2 本（J11、J12）と R6093U（J25）の読み出しを、そのノードに足す。
+ジャイロが J26 の WT901（I2C）の基板では、代わりに `rc26-odom-wt901` を重ねる。
+どちらも `Odometry` を確保するので、2 つは重ねられない。
 重ねる側のスキーマの `max_frames` はそのままにしてある。`Odometry` の 2 本の topic（29 B と 40 B、どちらも 10 ms）は、1 本ずつフレームを使う見込みで、`rc26-main` では 24 に対して約 16、`rc26-robstride` では 16 に対して約 15 になる。
 
 miniv4 の経路は 2 つある。
@@ -325,7 +350,7 @@ RAM の少ない基板では、デプロイ snippet の `.conf` でこれを下�
 判断の理由と再現しない点は [ADR 0006](adr/0006-robstride-fcan-node-parity.md) にある。
 
 RobStride のバスは classic CAN なので、fibril_can が使うコントローラとは別のものを割り当てる（[doc/drivers/robstride.md](drivers/robstride.md)）。
-`fibril,fcan-robstride` は `motors` に `robstride,motor` のノードを並べるだけで、モータ自身の配線と上限は `robstride,bus` の側に残る。
+`fibril,fcan-robstride` は `bus` で `robstride,bus` を指す。どのアクチュエータを駆動するかは、インスタンスの param `can_id` と `model` で決める（下の「RobStride と ODrive の接続の param」）。
 
 モータに書くゲインと加速度は、ROS 2 実装と同じ名前と既定値の param で、run mode ごとに持つ（`motion/`、`position/`、`trajectory/`、`velocity/`、`current/`）。
 ドライバはモードを切り替えるたびにそのモードの値を書き、読み戻して確かめてから有効化する（[ADR 0019](adr/0019-robstride-mode-params-readback.md)）。
@@ -340,7 +365,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 - param は bridge の node に `<node>.motorN.velocity.kp` の形で載る。`can_md_controller` は自分の node に `motorN.velocity.kp` を持っていた。
 - `trajectory`（`JointTrajectoryPoint`）は `positions`、`velocities`、`accelerations` をどれも 1 要素以上埋める。短い配列のメッセージは bridge が捨てる。
 - `invert`、`use_cascade_position`、`accel_ff_gain` は node 側の param になった。`can_md_controller` は host で処理していた。
-- `encoder.offset` の param は無い。`reset_encoder` を呼ぶ。
+- `encoder.offset` は `encoder/offset` になった。`can_md_controller` は起動時に 1 回だけ位置をずらしていたが、ここでは位置から常に差し引くので、エンコーダが外れて位置を作り直した後も原点が保たれる。
 - `trigger`（`WaitSensorTrigger`）は、待つ時間に上限が無い。`can_md_controller` と同じく、`trigger_cancel` か 2 回目の `trigger` で `success=false` で終わる。加えて、master がノードを止めたとき（STOP、再 DISCOVER）にも終わる。`adc/direction` の 2 は、`can_md_controller` では一致しない値だったが、ここではどちらの向きでも一致する。
 - しきい値は `AdcPort` の `adcN/threshold` に、どのポートを見るかは `motorN/adc/port` に置く。`can_md_controller` の `adc{N}.threshold` は起動時だけ送る read only の param だったが、ここではいつでも変えられる。
 - `sensor` の `edge_position` には `invert` が掛かる。`can_md_controller` は掛けていなかった。
@@ -362,9 +387,11 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 | `devices/amt21/address` | u8 × 8 | AMT21x のノードのアドレス（`0x54` など）。255 が空き |
 | `devices/amt21/resolution` | u8 × 8 | 同じ添字の AMT21x の 1 回転の分解能（12 か 14 bit） |
 | `devices/amt21/multiturn` | bool × 8 | 同じ添字の AMT21x が回転数を数えるか |
+| `devices/amt21/centered` | bool × 8 | 1 回転型の AMT21x で、起動したときの位置を、エンコーダの 0 から ±半回転で読む。立てないと 0〜1 回転で読む。`multiturn` とは一緒に立てられない |
 | `motorN/motor/kind`、`motorN/motor/id` | u8 | 1 が RoboMaster で、id は ESC ID。255 が未接続 |
 | `motorN/encoder/kind`、`motorN/encoder/id` | u8 | 1 が RoboMaster のロータ角（id は ESC ID）、2 が直交エンコーダ入力（id はポート、ENC0 が 0）、3 が AMT21x（id はアドレス）。255 が未接続 |
 | `motorN/encoder/invert` | bool | エンコーダだけを反転する。`invert` は指令と feedback とエンコーダをまとめて反転する |
+| `motorN/encoder/offset` | f32 | 原点。位置は `encoder/gain` × カウント（反転の後）から、この値を引いたものになる。接続の param ではないので運転中にも変えられるが、位置が飛ぶので、位置を作り直したときと同じく閉ループは DUTY 0 に落ちる |
 
 ```yaml
 # bridge の param ファイルの例（ノード md_controller0）。M3508 を ESC ID 1、2 に付け、
@@ -399,14 +426,47 @@ ROS からは adapter と同じに見える。モータごとに `target`（`fib
 adapter の状態機械（キャリブレーション、closed loop、IDLE を経由するモードの切り替え、エラーからの復帰）は `lib/odrive_sequencer` に移した。
 判断の理由は [ADR 0023](adr/0023-odrive-adapter-block-type.md) にある。
 
-- `fibril,fcan-odrive` は `axes` に `odrive,axis` を並べる。軸は複数の `odrive,bus` にまたがってよい。`axes` の 1 つ目が `motor0` になる。
+- `fibril,fcan-odrive` は `bus` で `odrive,bus` を指す。どの ODrive を駆動するかは、インスタンスの param `node_id` で決める（下の「RobStride と ODrive の接続の param」）。
 - param の `encoder_gain`、`invert`、`use_full_calibration`、`switch_stop_velocity_threshold`、`use_input_vel_ramp` は、adapter と同じ名前と意味である。bridge の node に `<node>.motorN.encoder_gain` の形で載る。
 - キャリブレーションは、master が RUNNING になってから始める。closed loop には `target` が来てから入れる。`feedback.is_ready` はそれまで false である。adapter は指令を待たずに closed loop に入れていた。
 - `target` の `type` が変わると、IDLE にして速度が `switch_stop_velocity_threshold`（rev/s）を下回るのを待ち、closed loop に戻してから新しい指令を送る。待つ間に来た指令は最新のものだけを残す。
 - DUTY は -1..1 で、`duty_full_scale`（Nm）を掛けたトルク指令になる。既定の 0 では DUTY を断る。adapter は DUTY の値をそのまま Nm にしていた。
 - `feedback.output` はトルクの推定値（`Get_Torques`）、`current` は `Iq_Measured` で、どちらも `invert` を掛ける。ODrive の encoder estimates が無いか古い間は、すべて 0 を出す。
 - `diagnostics.state` は adapter の状態機械と同じ番号である（0 が UNKNOWN、6 が READY、10 が ERROR）。
-- ODrive 側では、heartbeat、encoder、iq、torques、error の `*_msg_rate_ms` を有効にする。CAN のビットレートは `odrive.dtsi` に合わせる（1 Mbps）。
+- ODrive 側では、heartbeat、encoder、iq、torques、error の `*_msg_rate_ms` を有効にする。CAN のビットレートは、基板のポートに合わせる（`odrive.dtsi` は 1 Mbps、Mini V4 は機器表の `actuator_can/bitrate`）。
+
+### RobStride と ODrive の接続の param
+
+`RobstrideMotor` と `ODriveMotor` は、devicetree に機器を書かず、インスタンスの param でバスの実行時の枠に当てる（[ADR 0027](adr/0027-device-table-and-references.md) の決定 7）。
+`MdMotor` の接続の param と同じく、master が接続を確定したとき（CONFIGURE）に一度だけ読み、確定した後に変える PARAM_SET は断る。変えたらスレーブを再起動する。
+
+| param | 型 | 意味 |
+| --- | --- | --- |
+| `robstrideN/can_id` | u8 | アクチュエータの CAN ID（1〜127）。255 が未接続で、インスタンスは無効になる |
+| `robstrideN/model` | u8 | 1 が RS00、2 が RS05 |
+| `robstrideN/limits` | f32 × 3 | アクチュエータが守る上限。モータ側の [電流 A、トルク Nm、速度 rad/s]。0 は型番の値。どれも型番の値で切る。DUTY 1.0 は電流の上限になる。運転中にも変えられる |
+| `odriveN/node_id` | u8 | ODrive の node_id（0〜62）。255 が未接続。63 は未設定の ODrive の値なので断る |
+| `odriveN/motor_thermistor` | bool | モータのサーミスタをつないで設定してあるか。無いと、モータの温度を feedback に出さない |
+| `devices/actuator_can/bitrate` | u32 | アクチュエータのポート（`actuator-cans`）のビットレート（bit/s）。125000、250000、500000、1000000。機器の側もこれに合わせる |
+
+- 同じ `can_id` か `node_id` を 2 つのインスタンスが指したら、2 つとも無効にする。
+- 名前空間はデプロイ snippet の `fcan-ns` で決まる（`miniv4-actuators` は `robstride{i}` と `odrive{i}`、rc26 は `motor{i}`）。
+
+```yaml
+# bridge の param ファイルの例（ノード actuator2）。RS00 を CAN ID 3 と 4 に、
+# ODrive を node_id 1〜4 に付け、ポートを 500 kbps にする。
+/fibril_can_bridge:
+  ros__parameters:
+    actuator2:
+      devices:
+        actuator_can: { bitrate: 500000 }
+      robstride0: { can_id: 3, model: 1, limits: [4.0, 5.0, 6.0] }
+      robstride1: { can_id: 4, model: 1, limits: [4.0, 5.0, 6.0] }
+      odrive0: { node_id: 1 }
+      odrive1: { node_id: 2 }
+      odrive2: { node_id: 3 }
+      odrive3: { node_id: 4 }
+```
 
 ### 自己位置推定の入力（Odometry）
 
@@ -513,7 +573,7 @@ ROS に出す値の単位は次のとおりで、正本は各 `type.yaml` のコ
 | 位置、速度（`target`、`feedback`） | `encoder/gain` × カウント、`encoder/gain` × カウント/s（利用者が決める） | 関節側の rad、rad/s（指令は `gear_ratio` を掛けてモータへ送り、feedback はモータの値を `gear_ratio` で割る） | `encoder_gain` × rev、`encoder_gain` × rev/s |
 | `feedback.output` | duty（-1..1） | 関節側のトルク（Nm） | トルクの推定値（Nm、`Get_Torques`） |
 | `feedback.current` | A（モータが報告する電流） | 無い（スキーマが持たず、bridge が 0 で埋める） | A（`Iq_Measured`） |
-| `target` の DUTY | duty | devicetree の `max-current-ma` に対する比 | `duty_full_scale`（Nm）を掛けたトルク。既定の 0 では断る |
+| `target` の DUTY | duty | 電流の上限（`limits` の 1 つ目、0 なら型番の値）に対する比 | `duty_full_scale`（Nm）を掛けたトルク。既定の 0 では断る |
 
 `RobstrideMotor` で `gear_ratio` が掛かるのは関節側の値だけである。
 `*/max_vel`、`*/acc` と、`motion_target` の `position`、`velocity`、`torque_ff` には掛かる。

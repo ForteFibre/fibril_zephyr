@@ -365,6 +365,33 @@ ZTEST(encoder_accum, test_invalidating_stops_the_accumulator_until_it_is_reset)
 	zassert_equal(encoder_accum_set_position(&accum, 1000), -ENODATA);
 }
 
+ZTEST(encoder_accum, test_a_gap_keeps_the_count_and_offset_but_drops_the_interval)
+{
+	struct encoder_accum accum;
+	struct encoder_accum_sample sample;
+	uint32_t cycle = 0;
+
+	encoder_accum_init(&accum, WIDTH16, false);
+	encoder_accum_reset(&accum, 0, 0);
+
+	step(&accum, 30000, &cycle, &sample);
+	step(&accum, 60000, &cycle, &sample);
+	step(&accum, 10, &cycle, &sample);
+	zassert_ok(encoder_accum_set_position(&accum, 1000000));
+	zassert_true(sample.has_velocity);
+
+	encoder_accum_mark_gap(&accum);
+	zassert_true(encoder_accum_is_valid(&accum));
+
+	step(&accum, 65000, &cycle, &sample);
+	zassert_false(sample.has_velocity);
+	zassert_equal(sample.position, 1000000 - 546);
+
+	step(&accum, 65100, &cycle, &sample);
+	zassert_true(sample.has_velocity);
+	zassert_equal(sample.position, 1000000 - 446);
+}
+
 ZTEST(encoder_accum, test_resetting_drops_the_offset_and_the_measured_interval)
 {
 	struct encoder_accum accum;

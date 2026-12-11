@@ -4,11 +4,23 @@
 		status = "okay";
 	};
 
+	test_can1: fake_can1 {
+		compatible = "zephyr,fake-can";
+		status = "okay";
+	};
+
+	/* The test's can_start() answers -EALREADY here, as for a controller
+	 * another driver started first. */
+	test_can2: fake_can2 {
+		compatible = "zephyr,fake-can";
+		status = "okay";
+	};
+
 	odrive_test: odrive-bus {
 		compatible = "odrive,bus";
 		#address-cells = <1>;
 		#size-cells = <0>;
-		can = <&test_can0>;
+		cans = <&test_can0>;
 		/* Short enough that a test can wait all of them out. */
 		heartbeat-timeout-ms = <60>;
 		estimate-timeout-ms = <40>;
@@ -23,6 +35,29 @@
 			compatible = "odrive,axis";
 			reg = <5>;
 			has-motor-thermistor;
+		};
+	};
+
+	/* Two controllers, as a board whose ODrives may be plugged into either
+	 * port. */
+	odrive_multi: odrive-multi-bus {
+		compatible = "odrive,bus";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cans = <&test_can1 &test_can2>;
+		heartbeat-timeout-ms = <60>;
+		estimate-timeout-ms = <40>;
+		measurement-timeout-ms = <100>;
+
+		multi_axis7: axis@7 {
+			compatible = "odrive,axis";
+			reg = <7>;
+		};
+
+		/* Never heard from by any test. */
+		multi_axis8: axis@8 {
+			compatible = "odrive,axis";
+			reg = <8>;
 		};
 	};
 };

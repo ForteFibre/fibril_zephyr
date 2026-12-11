@@ -1,0 +1,49 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * RobStride actuators and ODrives on the Mini V4's two motor ports, either on
+ * either port. The RobstrideMotor and ODriveMotor parameters say which
+ * actuators are there, and the Devices parameter actuator_can/bitrate the
+ * ports' bitrate (doc/adr/0027).
+ */
+
+#include <fibril/robomaster_miniv4/actuators.dtsi>
+
+#ifdef FIBRIL_CLAIM_NODE_ROLE
+#error "NODE_ROLE claimed twice; miniv4-actuators is one claimant"
+#endif
+#define FIBRIL_CLAIM_NODE_ROLE 1
+
+#ifdef FIBRIL_CLAIM_FCAN_ROBSTRIDE
+#error "FCAN_ROBSTRIDE claimed twice; miniv4-actuators is one claimant"
+#endif
+#define FIBRIL_CLAIM_FCAN_ROBSTRIDE 1
+
+#ifdef FIBRIL_CLAIM_FCAN_ODRIVE
+#error "FCAN_ODRIVE claimed twice; miniv4-actuators is one claimant"
+#endif
+#define FIBRIL_CLAIM_FCAN_ODRIVE 1
+
+/ {
+    fcan_devices: fcan-devices {
+        compatible = "fibril,fcan-devices";
+        fcan-ns = "devices";
+        actuator-cans = <&fdcan2 &fdcan3>;
+        status = "okay";
+    };
+
+    fcan_robstride: fcan-robstride {
+        compatible = "fibril,fcan-robstride";
+        fcan-ns = "robstride{i}";
+        bus = <&robstride0>;
+        status = "okay";
+    };
+
+    fcan_odrive: fcan-odrive {
+        compatible = "fibril,fcan-odrive";
+        fcan-ns = "odrive{i}";
+        bus = <&odrive0>;
+        status = "okay";
+    };
+};

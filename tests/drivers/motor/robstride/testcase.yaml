@@ -17,3 +17,16 @@ tests:
     integration_platforms:
       - native_sim
       - native_sim/native/64
+  drivers.motor.robstride.runtime_slots:
+    tags:
+      - drivers
+      - motor
+      - can
+    extra_configs:
+      - CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS=3
+    extra_dtc_overlay_files:
+      - app.overlay
+      - slots.overlay
+    integration_platforms:
+      - native_sim
+      - native_sim/native/64

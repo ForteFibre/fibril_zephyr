@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * ODrive axes on the bus. Binds the schema's ODriveMotor block type to the
- * axis devices the devicetree names, one instance per entry of `axes`, and
- * runs one lib/odrive_sequencer per axis in the tick.
+ * ODrives each instance's node_id parameter names, on the odrive,bus the
+ * devicetree gives it, and runs one lib/odrive_sequencer per axis in the
+ * tick. The connection is settled once, by the configure handler, into one of
+ * the bus's run-time slots (doc/adr/0027); a change to it takes a restart.
  *
  * Everything that touches the axis happens in the tick. The only thing the
  * poll thread hands over is that the parameters changed.
@@ -24,6 +26,9 @@
 #include <odrive_sequencer/odrive_sequencer.hpp>
 
 #include <fibril_can_node/func.h>
+#if defined(CONFIG_FIBRIL_CAN_NODE_DEVICES)
+#include <fibril_can_node/device_table.hpp>
+#endif
 
 #include "schema_gen.hpp"
 
@@ -37,21 +42,18 @@ using odrive_sequencer::Setpoint;
  * from the bus.
  */
 BUILD_ASSERT(
-  DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
-  "exactly one enabled fibril,fcan-odrive node; put every axis in its axes");
+  DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1, "exactly one enabled fibril,fcan-odrive node");
 
-#define AXIS_DEV_BY_IDX(node_id, prop, idx) DEVICE_DT_GET(DT_PHANDLE_BY_IDX(node_id, prop, idx))
+static const struct device * const bus = DEVICE_DT_GET(DT_INST_PHANDLE(0, bus));
 
-static const struct device * const axes[] = {
-  DT_INST_FOREACH_PROP_ELEM_SEP(0, axes, AXIS_DEV_BY_IDX, (, ))
-};
+static constexpr uint8_t max_axes = fcan_gen::odrivemotor::max_count;
 
-/* max_count is a Kconfig ceiling rather than the devicetree's length, because
- * CMake cannot read a phandle list. An extra axis would otherwise be silently
- * unreachable from the bus.
- */
-BUILD_ASSERT(ARRAY_SIZE(axes) <= fcan_gen::odrivemotor::max_count,
-             "more axes wired than CONFIG_FIBRIL_CAN_NODE_ODRIVE_MAX");
+/* node_id naming no ODrive. */
+static constexpr uint8_t node_id_none = 255;
+
+/* Each instance's axis, a slot the configure handler assigned, or NULL.
+ * Written once before `connected` under `lock`; read-only afterwards. */
+static const struct device * axes[max_axes];
 
 /* fibril_control_msgs/msg/Target's constants. */
 enum target_type {
@@ -94,10 +96,17 @@ struct axis_state
   int refused_type;
 };
 
-static struct axis_state states[ARRAY_SIZE(axes)];
+static struct axis_state states[max_axes];
 
-/* Guards params_changed, the whole of what the poll thread writes. */
+/* Guards params_changed and `connected`, the whole of what the poll thread
+ * writes. */
 static struct k_spinlock lock;
+
+/* Under `lock`. The tick leaves an instance alone until it is set. */
+static bool connected[max_axes];
+/* The connection as the configure handler settled it. */
+static uint8_t settled_node_id[max_axes];
+static bool settled_thermistor[max_axes];
 
 /* The sequencer's view of one axis, forwarded to the driver. */
 class DriverPort : public odrive_sequencer::Port
@@ -315,22 +324,118 @@ static void params_changed(uint8_t inst)
 
 static int odrive_func_init(void)
 {
-  for (size_t i = 0; i < ARRAY_SIZE(axes); i++) {
-    if (!device_is_ready(axes[i])) {
-      LOG_ERR("axis %u: %s not ready", (unsigned)i, axes[i]->name);
-      return -ENODEV;
-    }
+  if (!device_is_ready(bus)) {
+    LOG_ERR("%s not ready", bus->name);
+    return -ENODEV;
   }
 
   return 0;
 }
 
+/* Assigns the bus's slots to the instances whose node_id names an ODrive, in
+ * instance order. Two instances naming the same node_id are both left out. */
+static void connect_all(uint8_t count)
+{
+  uint8_t slot = 0;
+
+  for (uint8_t i = 0; i < count; i++) {
+    const fcan_gen::odrivemotor m(i);
+    const uint8_t node_id = m.param_node_id();
+    const bool thermistor = m.param_motor_thermistor();
+
+    settled_node_id[i] = node_id;
+    settled_thermistor[i] = thermistor;
+
+    if (node_id == node_id_none) {
+      continue;
+    }
+
+    bool shared = false;
+
+    for (uint8_t j = 0; j < count; j++) {
+      if ((j != i) && (fcan_gen::odrivemotor(j).param_node_id() == node_id)) {
+        shared = true;
+      }
+    }
+
+    if (shared) {
+      LOG_ERR("axis %u: node_id %u named twice, disabled", i, node_id);
+      continue;
+    }
+
+    const struct device * dev = odrive_bus_slot(bus, slot);
+
+    if (dev == nullptr) {
+      LOG_ERR("axis %u: more ODrives than CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS", i);
+      continue;
+    }
+
+    /* Refuses a node_id out of range, the unconfigured 63, and one a
+     * devicetree child already has. */
+    const int ret = odrive_slot_assign(dev, node_id, thermistor);
+
+    if (ret != 0) {
+      LOG_ERR("axis %u: node_id %u refused (%d), disabled", i, node_id, ret);
+      continue;
+    }
+
+    slot++;
+
+    k_spinlock_key_t key = k_spin_lock(&lock);
+
+    axes[i] = dev;
+    connected[i] = true;
+    k_spin_unlock(&lock, key);
+    LOG_INF("axis %u: node_id %u", i, node_id);
+  }
+}
+
+static void configure(uint8_t count, bool * enabled)
+{
+  static bool applied;
+
+#if defined(CONFIG_FIBRIL_CAN_NODE_DEVICES)
+  /* The bus's bitrate comes from the device table. */
+  device_table::settle();
+#endif
+
+  if (!applied) {
+    applied = true;
+    connect_all(count);
+  }
+
+  for (uint8_t i = 0; i < count; i++) {
+    const fcan_gen::odrivemotor m(i);
+    const bool unchanged = (m.param_node_id() == settled_node_id[i]) &&
+                           (m.param_motor_thermistor() == settled_thermistor[i]);
+    const bool is_connected = axes[i] != nullptr;
+
+    enabled[i] = is_connected && unchanged;
+    if (is_connected && !unchanged) {
+      LOG_WRN("axis %u: connection changed, disabled until a restart", i);
+    }
+  }
+}
+
 static int odrive_func_start(void)
 {
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(axes); i++) {
+  fcan_gen::odrivemotor::on_configure(
+    [](uint8_t count, bool * enabled) noexcept { configure(count, enabled); });
+
+  for (uint8_t i = 0; i < max_axes; i++) {
     fcan_gen::odrivemotor m(i);
 
     m.on_params_changed([i](uint32_t) noexcept { params_changed(i); });
+    m.on_param_set_configured(
+      [i](fcan_gen::odrivemotor::param_id param, const uint8_t *, uint8_t) noexcept {
+        using id = fcan_gen::odrivemotor::param_id;
+
+        if ((param == id::node_id) || (param == id::motor_thermistor)) {
+          LOG_WRN("axis %u: the connection changes only with a restart; PARAM_SET refused", i);
+          return false;
+        }
+        return true;
+      });
 
     states[i].tune.encoder_gain = 1.0F;
     states[i].refused_type = -1;
@@ -354,12 +459,20 @@ static void odrive_func_tick(void)
     LOG_WRN("master lost, every axis disarmed until commanded again");
   }
 
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(axes); i++) {
+  for (uint8_t i = 0; i < max_axes; i++) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    const bool is_connected = connected[i];
+
+    k_spin_unlock(&lock, key);
+
+    if (!is_connected) {
+      continue;
+    }
+
     struct axis_state * s = &states[i];
     DriverPort port(axes[i]);
     struct odrive_feedback fb;
     bool reread;
-    k_spinlock_key_t key;
 
     /* -ENODATA and -EAGAIN still fill the snapshot; only the estimates are
      * missing or old, which `measured` below is about. */
@@ -407,7 +520,7 @@ static void odrive_func_tick(void)
 FIBRIL_FCAN_FUNC_DEFINE(
   odrive,
   .array = fcan_gen::odrivemotor::block_array_index,
-  .count = (uint8_t)ARRAY_SIZE(axes),
+  .count = max_axes,
   .init = odrive_func_init,
   .start = odrive_func_start,
   .tick = odrive_func_tick);

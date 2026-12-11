@@ -6,13 +6,18 @@
  * which is FDCAN2, as odrive0, with no axis on it.
  *
  * CAN1 is also where dts/fibril/rc26_mainair_v01/robstride.dtsi puts the
- * RobStride bus, and the board has no third controller, so an image carries
- * one or the other; the FDCAN2 claim below turns a deployment asking for both
- * into a build error. The bus stays apart from the fibril_can one for the
- * same reason as the RobStride bus: CANSimple is classic CAN.
+ * RobStride bus. The two drivers could share the controller (RobStride uses
+ * only 29-bit identifiers, CANSimple only 11-bit ones), but each fragment
+ * enables FDCAN2 on its own, so the FDCAN2 claim below keeps a deployment to
+ * one of them; a fragment that puts both on CAN1 would replace the two, as
+ * dts/fibril/robomaster_miniv4/actuators.dtsi does for the Mini V4. The bus
+ * stays apart from the fibril_can one for the same reason as the RobStride
+ * bus: CANSimple is classic CAN.
  *
- * The axes are not defined here. A deployment adds exactly the ODrives it
- * wires, by their node_id:
+ * No axis is defined here. The ODriveMotor parameters node_id and
+ * motor_thermistor put the ODrives into the bus's run-time slots
+ * (CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS, doc/adr/0027). An application without
+ * the block type can still add devicetree children by node_id:
  *
  *     &odrive0 {
  *         steer0: axis@0 {
@@ -47,7 +52,7 @@
         compatible = "odrive,bus";
         #address-cells = <1>;
         #size-cells = <0>;
-        can = <&fdcan2>;
+        cans = <&fdcan2>;
     };
 };
 

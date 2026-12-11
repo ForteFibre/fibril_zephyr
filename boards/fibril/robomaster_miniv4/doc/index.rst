@@ -134,6 +134,10 @@ RS485 の設定例は :doc:`/drivers/amt21`、モータ CAN の使い方は :doc
 ``qdec.dtsi`` は 6 本をすべて取り込む。
 ENC0 と ENC5、ENC1 と ENC3 は、それぞれ同じ timer（``timers3``、``timers5``）にも載るので、両方を使うときは表の割り当てにする。
 ``miniv4-md`` snippet はこの断片を include し、どの入力をどのモータと組にするかは起動時の param で決める。
+
+``dts/fibril/robomaster_miniv4/actuators.dtsi`` は、2 つのモータ用ポート（``fdcan2``、``fdcan3``）を、両方にまたがる RobStride のバスと ODrive のバスにする。``miniv4-actuators`` snippet がこれを include し、どの機器が付いているかと、ポートのビットレートは起動時の param で決める（:doc:`/apps`）。RoboMaster のバスと同じコントローラを使うので、``miniv4-md`` とは重ねられない。
+
+miniv4-4 の基板は、ロータリスイッチの代わりに 3 bit の DIP スイッチ（DIP1 が PC1、DIP2 が PC0、DIP3 が PE2、DIP1 が最下位）を持つ。``miniv4-4`` snippet を重ねると、``rotary_id`` をこの 3 本に替え、node_id をそこから読む。
 ENC4（``timers1``）と ENC5（``timers8``）は、ビルドが通ることだけを確かめてある。実機で数えたことはまだ無い。
 
 モータ CAN の RoboMaster ESC は ``dts/fibril/robomaster_miniv4/robomaster.dtsi`` が 8 台とも定義する（``rm_motor1``〜``rm_motor8`` と、ロータ角の ``rm_enc1``〜``rm_enc8``）。

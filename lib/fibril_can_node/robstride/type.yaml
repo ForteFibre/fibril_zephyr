@@ -16,10 +16,9 @@
 
 types:
   RobstrideMotor:
-    # Everything here is what the machine is, not what the motor is: the
-    # actuator's own limits live in the devicetree, next to its CAN id and
-    # model, because they are fixed once it is bolted in. These are the
-    # values an operator retunes without reflashing.
+    # Everything but the connection is what the machine is, not what the
+    # motor is: these are the values an operator retunes without reflashing.
+    # The actuator's limits are its model's, narrowed by nothing.
     #
     # The declaration order is the bit order of the changed mask that
     # robstridemotor_on_params_changed() receives. Appending is free;
@@ -108,6 +107,27 @@ types:
       # `target` DUTY. TORQUE runs in operation control and takes motion/.
       current/cur_kp: { type: f32, default: 0.125, min: 0.0 }
       current/cur_ki: { type: f32, default: 0.0158, min: 0.0 }
+
+      # The connection (doc/adr/0027). Read once, when the master settles the
+      # connection (CONFIGURE), into one of the bus's run-time slots; a later
+      # PARAM_SET that changes them is refused, and new values take a
+      # restart.
+      #
+      # can_id: the actuator's CAN ID, 1..127. 255 not connected, which
+      # leaves the instance disabled. model: 1 RS00, 2 RS05; the numbers are
+      # never reused. Two instances naming one can_id are both disabled.
+      can_id: { type: u8, default: 255 }
+      model: { type: u8, default: 0 }
+
+      # The limits the actuator enforces on itself, on the motor side:
+      # [current A, torque Nm, velocity rad/s]. 0 takes the model's. Each is
+      # clamped to the model's, so no value here exceeds what the actuator is
+      # rated for. A DUTY target of 1.0 is the current limit.
+      limits:
+        type: f32
+        len: 3
+        default: [0.0, 0.0, 0.0]
+        min: [0.0, 0.0, 0.0]
 
     topics:
       # The repository-wide actuator command. `type` selects the domain and

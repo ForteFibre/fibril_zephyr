@@ -76,10 +76,13 @@ west flash
 | `rc26-odrive` | デプロイ | RC26 MainAir V01 | CAN1 の ODrive（例は R1 の 6 軸）を ROS から駆動する。`fibril_odrive_adapter` の後継。CAN1 を取り合うので `rc26-robstride` と `rc26-main` には重ねられない |
 | `rc26-main` | デプロイ | RC26 MainAir V01 | `rc26-air` の電磁弁と `rc26-robstride` のアクチュエータを、1 つのノード（`rc26_main0`）で駆動する |
 | `rc26-odom` | デプロイ | RC26 MainAir V01 | 接地エンコーダ 2 本（J11、J12）と R6093U（J25）を、自己位置推定の入力として出す（PCMainFW の後継）。`rc26-main`、`rc26-air`、`rc26-robstride` のどれにも重ねられる |
+| `rc26-odom-wt901` | デプロイ | RC26 MainAir V01 | `rc26-odom` の R6093U（J25）の代わりに、WT901（I2C、J26）を読む。`rc26-odom` とは重ねられない |
 | `miniv4-can` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）に直接つなぐ |
 | `miniv4-usb` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
 | `miniv4-md` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台までを、ロータ角、基板の qdec、RS485 の AMT21x のどれかで閉ループ制御する（CanMotorMbed の後継）。組み合わせは起動時の param で決める |
-| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。どの `miniv4-md-*` にも重ねられる |
+| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。`miniv4-md` に重ねる |
+| `miniv4-actuators` | デプロイ | RoboMaster Mini V4 | RobStride と ODrive を、2 つのモータ用ポートのどちらにでもつなぐ（CanMotorMbed の `robomaster_miniv4_4` の後継）。どの機器が付いているかと、ポートのビットレートは起動時の param で決める |
+| `miniv4-4` | ボードの違い | RoboMaster Mini V4（miniv4-4） | node_id を 3 bit の DIP スイッチから読む。miniv4-4 の基板では、どのデプロイ snippet にも重ねる |
 
 ボード持ち込みの動作確認には `app/` を使う。fibril_can を使わない。
 
@@ -111,6 +114,7 @@ deb の codegen は版が runtime とずれることがある（`west.yml` は f
 | エンコーダ | AMT21x アブソリュートエンコーダ（RS485） | [doc/drivers/amt21.md](doc/drivers/amt21.md) |
 | エンコーダ | DJI RoboMaster のロータ角 | [doc/drivers/robomaster_encoder.md](doc/drivers/robomaster_encoder.md) |
 | IMU | CruizCore R6093U ジャイロ（UART） | [doc/drivers/r6093u.md](doc/drivers/r6093u.md) |
+| IMU | WitMotion WT901 姿勢センサ（I2C） | [doc/drivers/wt901.md](doc/drivers/wt901.md) |
 | モータ | DJI RoboMaster C610 / C620（CAN） | [doc/drivers/robomaster.md](doc/drivers/robomaster.md) |
 | モータ | ODrive Pro / S1 / Micro（CAN） | [doc/drivers/odrive.md](doc/drivers/odrive.md) |
 | モータ | RobStride アクチュエータ（CAN） | [doc/drivers/robstride.md](doc/drivers/robstride.md) |

@@ -51,7 +51,7 @@ Devices は、機器を参照するブロック型（今は MdMotor）を載せ�
 | RoboMaster のモータ | ESC の ID（1〜8） | `robomaster/motor[ID − 1]` にモータの名前 |
 | RoboMaster のロータ角 | ESC の ID（1〜8） | モータと共有する |
 | qdec | ポートの番号（ENC0 なら 0） | 無い。ポートはボードの割り当てで決まる |
-| AMT21 | ノードのアドレス（`0x54` など） | `amt21/address`、`amt21/resolution`、`amt21/multiturn` の同じ添字 |
+| AMT21 | ノードのアドレス（`0x54` など） | `amt21/address`、`amt21/resolution`、`amt21/multiturn`、`amt21/centered` の同じ添字 |
 
 param のファイルを読むとき、機器に貼ったラベルや ESC の LED の点滅と、同じ番号で照らし合わせられる。
 機器表の並びを変えても、参照は変わらない。
@@ -115,6 +115,12 @@ RobStride と ODrive のモータは、RobstrideMotor と ODriveMotor がそれ�
 ADR 0025 の決定 2 が機器表を分けた理由（1 つの機器を複数のブロックが使う）が当たらないので、ID と型番は、そのブロック型のインスタンスの param に置く。
 バスのホスト側の速度（ADR 0025 の決定 10）は、バスの全機器に共通なので、機器表に置く。
 
+- RobstrideMotor：`can_id`（255 が未接続）、`model`（1 = RS00、2 = RS05）、`limits`（モータ側の電流、トルク、速度の上限の配列。0 は型番の値で、どれも型番の値で切る）。ROS 2 実装（`robstride_actuator_bridge_ros2`）が param で持っていた上限を、devicetree の `max-current-ma` に代えてここに置く。型番の値を超えられないので、安全の上限は型番が持つ。
+- ODriveMotor：`node_id`（255 が未接続、63 は断る）、`motor_thermistor`。
+- 機器表：`actuator_can/bitrate`。devicetree の `fibril,fcan-devices` の `actuator-cans` が指すコントローラを、接続の確定で、機器を当てる前に止めて、この速さで動かし直す。
+- 機器は、ドライバの実行時の枠（`CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS`、`CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS`）に当てる。
+- RobStride と ODrive のバスは、複数のコントローラにまたがれる。機器が最初に返事をしたコントローラをドライバが覚えるので、ケーブルをどのポートに挿してもよい。RobStride は 29 bit、ODrive は 11 bit の ID だけを使うので、同じコントローラに両方を載せられる（Mini V4 の `miniv4-actuators`）。
+
 ### 8. 接続は最初の確定で当て、変えたらスレーブを再起動する
 
 各ブロック型の `on_configure` は、接続の param を読み、検査し、ドライバに当て、当てた値を写しとして持つ。
@@ -155,7 +161,9 @@ MdMotor の `on_configure` は、次のインスタンスを無効にする（AD
 - `adc/port` の 255（モータ自身のポート）は、インスタンスの番号でなく、RoboMaster の ESC ID − 1 を指す。インスタンスの番号と ESC ID が組で決まらなくなったためである。
 - MdMotor は、常に `CONFIG_FIBRIL_CAN_NODE_MD_MOTOR_MAX` の数のインスタンスで ANNOUNCE する。
 - param のファイルに、機器表と参照の番号が並ぶ。誤りは、スレーブがインスタンスを無効にし、ログに理由を出すことで分かる。機体のリポジトリの CI で param のファイルを検査するのは、別に作る（ADR 0025 の決定 6 の段階 1）。
-- MdMotor の param は 25 個から 30 個になる。上限の 32 個まで残りは 2 個である。
+- MdMotor の param は 25 個から 31 個になる（接続の 5 個と `encoder/offset`）。上限の 32 個まで残りは 1 個である。
+- RobstrideMotor の param は 29 個から 32 個になり、上限に達する。上限の 3 つを 1 つの配列の param にしたのは、このためである。
+- RobstrideMotor と ODriveMotor の devicetree の `motors`、`axes` は、バスを指す `bus` になる。rc26 のデプロイ snippet も、機器を param で書く。
 - 接続を変えるには、スレーブの再起動が要る。
 
 ## 却下した選択肢

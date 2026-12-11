@@ -1,0 +1,10 @@
+config IMU_WT901
+	bool "WitMotion WT901 attitude sensor driver"
+	default y
+	depends on I2C
+	depends on DT_HAS_WITMOTION_WT901_ENABLED
+	help
+	  Enable support for the WitMotion WT901, read over I2C. The driver
+	  polls the device on the system work queue, follows the wrap of the
+	  yaw so that it reads continuously, and reports the device offline
+	  when reads keep failing.
