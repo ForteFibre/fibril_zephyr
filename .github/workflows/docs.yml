@@ -3,10 +3,19 @@
 
 name: Documentation
 
-on: [push, pull_request]
+# Push builds main only, which is also what keeps the deploy below from
+# publishing a branch that has not been merged.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
