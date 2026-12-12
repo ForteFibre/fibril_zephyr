@@ -40,7 +40,7 @@ devices:
 配列の長さは `type.yaml` に書くので、ビルドの設定では変わらない。
 ドライバの Kconfig の上限（ADR 0025 の決定 8）は、配列の長さ以下にする。
 
-Devices は、機器を参照するブロック型（今は MdMotor）を載せるとき、devicetree のノード無しで載る（`fibril_can_node_builtin_instances`）。
+Devices は、機器を参照するブロック型（今は MdMotor）を載せるとき、`fibril,fcan-devices` ノードから 1 つ載る（決定 5）。
 
 ### 2. 参照の ID は、機器自身の ID かアドレス、ポートの番号にする
 

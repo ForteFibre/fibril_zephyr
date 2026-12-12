@@ -79,7 +79,7 @@ west flash
 | `miniv4-can` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）に直接つなぐ |
 | `miniv4-usb` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
 | `miniv4-md` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台までを、ロータ角、基板の qdec、RS485 の AMT21x のどれかで閉ループ制御する（CanMotorMbed の後継）。組み合わせは起動時の param で決める |
-| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。どの `miniv4-md-*` にも重ねられる |
+| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。`miniv4-md` に重ねる |
 
 ボード持ち込みの動作確認には `app/` を使う。fibril_can を使わない。
 

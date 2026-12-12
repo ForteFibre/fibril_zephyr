@@ -1020,7 +1020,7 @@ static struct candidate resolve(uint8_t inst)
 }
 
 /*
- * Checks across instances (doc/adr/0027, decision 8): one motor driven by two
+ * Checks across instances (doc/adr/0027, decision 10): one motor driven by two
  * instances stops both, and a wrong instance stops every instance that shares
  * an encoder with it.
  */
