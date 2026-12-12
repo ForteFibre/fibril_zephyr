@@ -1,0 +1,62 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  The device table, exposed on the CAN bus as the schema's Devices block type
+  (doc/adr/0027-device-table-and-references.md).
+
+  This node lists what the board can reach: the RoboMaster ESC IDs on its
+  RoboMaster bus, its quadrature inputs, its AMT21 bus. What is actually
+  connected there, and which model it is, comes from the Devices parameters
+  at start-up. Block types such as MdMotor refer to a device by a kind and
+  the device's own ID, and this node turns that pair into a device.
+
+    fcan_devices: fcan-devices {
+        compatible = "fibril,fcan-devices";
+        fcan-ns = "devices";
+        robomaster-motors = <&rm_motor1>, <&rm_motor2>, ...;
+        robomaster-encoders = <&rm_enc1>, <&rm_enc2>, ...;
+        qdec-ports = <&enc0>, <&enc1>, ...;
+        amt21-bus = <&amt21_bus>;
+        status = "okay";
+    };
+
+  Every property except fcan-ns may be left out when the board has no such
+  device; a reference to it then reads as a wrong connection.
+
+compatible: "fibril,fcan-devices"
+
+include: base.yaml
+
+properties:
+  fcan-ns:
+    type: string
+    required: true
+    description: |
+      The instance namespace on the bus, which becomes the ROS name prefix of
+      the Devices parameters. There is one instance, so no `{i}`.
+
+  robomaster-motors:
+    type: phandles
+    description: |
+      The dji,robomaster-motor devices, by ESC ID: entry 0 is ID 1. A
+      reference with motor/kind 1 and motor/id N uses entry N - 1.
+
+  robomaster-encoders:
+    type: phandles
+    description: |
+      The dji,robomaster-encoder devices on the rotor angle of the motors in
+      robomaster-motors, in the same order.
+
+  qdec-ports:
+    type: phandles
+    description: |
+      The quadrature input devices, by port: entry 0 is ENC0. A reference
+      with encoder/kind 2 and encoder/id N uses entry N.
+
+  amt21-bus:
+    type: phandle
+    description: |
+      The cui,amt21 bus that run-time AMT21 entries go on. Needs
+      CONFIG_ENCODER_AMT21_RUNTIME_SLOTS; the Devices table assigns its
+      entries to the bus's slots in order.

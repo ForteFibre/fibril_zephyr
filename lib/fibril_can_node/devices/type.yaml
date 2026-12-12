@@ -1,0 +1,44 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# The device table (doc/adr/0027-device-table-and-references.md): what is
+# connected to the devices the board can reach, and which model it is. Paired
+# with devices.cpp. Block types such as MdMotor refer to an entry by a kind
+# and the device's own ID.
+#
+# Read once, when the master settles the connection (CONFIGURE). A later
+# PARAM_SET that changes a value is refused; new values take a restart.
+
+types:
+  Devices:
+    params:
+      # The motor on each RoboMaster ESC ID, entry 0 for ID 1: 0 none,
+      # 1 M3508 (on a C620; a duty of 1.0 is 12.207 A), 2 M2006 (on a C610;
+      # 10 A). The numbers are never reused.
+      robomaster/motor:
+        type: u8
+        len: 8
+        default: [0, 0, 0, 0, 0, 0, 0, 0]
+        min: [0, 0, 0, 0, 0, 0, 0, 0]
+        max: [2, 2, 2, 2, 2, 2, 2, 2]
+
+      # AMT21 encoders, one per entry, the same index in each array. An
+      # entry with address 255 is empty. The address is the encoder's node
+      # address (a multiple of 4, as in 0x54), which is also its ID in a
+      # reference. Resolution is the single-turn resolution in bits, 12 or
+      # 14; multiturn says whether the encoder counts turns.
+      amt21/address:
+        type: u8
+        len: 8
+        default: [255, 255, 255, 255, 255, 255, 255, 255]
+      amt21/resolution:
+        type: u8
+        len: 8
+        default: [14, 14, 14, 14, 14, 14, 14, 14]
+        min: [12, 12, 12, 12, 12, 12, 12, 12]
+        max: [14, 14, 14, 14, 14, 14, 14, 14]
+      amt21/multiturn:
+        type: bool
+        len: 8
+        default: [false, false, false, false, false, false, false, false]
+

@@ -59,6 +59,7 @@
 | [0024](0024-motor-class-si-units.md) | 汎用 motor クラスの指令と feedback を float の SI 単位にする | Proposed |
 | [0025](0025-runtime-device-connection.md) | 機器の接続を、ビルドではなく起動時の param で決める | Proposed |
 | [0026](0026-composite-encoder-and-motor.md) | 合成エンコーダと合成モータを、MdMotor とは別のブロック型にし、MdMotor は速度を別のエンコーダから取れるようにする | Proposed |
+| [0027](0027-device-table-and-references.md) | 機器表を Devices ブロック型の配列の param にし、参照の ID を機器自身の ID にする | Proposed |
 
 ```{toctree}
 :maxdepth: 1
@@ -90,4 +91,5 @@
 0024-motor-class-si-units
 0025-runtime-device-connection
 0026-composite-encoder-and-motor
+0027-device-table-and-references
 ```

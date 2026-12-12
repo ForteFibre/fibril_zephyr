@@ -16,6 +16,11 @@ tests:
     extra_configs:
       - CONFIG_ENCODER_AMT21_STATS=n
 
+  drivers.encoder.amt21.runtime_slots:
+    extra_configs:
+      - CONFIG_ENCODER_AMT21_STATS=n
+      - CONFIG_ENCODER_AMT21_RUNTIME_SLOTS=2
+
   drivers.encoder.amt21.stats:
     extra_configs:
       - CONFIG_ENCODER_AMT21_STATS=y

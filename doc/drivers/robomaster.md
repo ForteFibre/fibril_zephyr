@@ -52,6 +52,12 @@ C620 の値と C610 の指令の値は広く使われている値だが、DJI �
 C610 の feedback の倍率と、C610 が温度を報告しないことは、確かめていない推測である。
 違っていたら、`drivers/motor/robomaster.c` の `robomaster_model_scales` だけを直す。
 
+devicetree の `model` は起動時の値である。
+`robomaster_motor_set_model()`（`drivers/motor/robomaster.h`）は、実行中に型番を入れ替える。
+fibril_can の機器表（[ADR 0027](../adr/0027-device-table-and-references.md)）が、param のモータの名前からこれを呼ぶ。
+型番が変わると、それまでに要求した電流は 0 に戻す。古い型番の電流コードは、新しい型番では別の電流を表すためである。
+`max-current-ma` は、どちらの型番でも効く。
+
 `gear-ratio` は config に保持されるだけで、ドライバは読まない。
 上位の制御側がメタデータとして参照するためのプロパティである。
 
