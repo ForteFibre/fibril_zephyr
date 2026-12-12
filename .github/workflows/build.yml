@@ -1,13 +1,22 @@
 name: Build
 
+# A branch with an open pull request would otherwise build twice for every
+# push, once for the push and once for the pull request. Branches build
+# through their pull request; push builds main only.
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: "0 0 * * *"
 
 permissions:
   contents: read
+
+# A newer push to the same pull request makes the older build moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
