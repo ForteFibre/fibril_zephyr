@@ -972,13 +972,39 @@ ZTEST(robstride_motor, test_disabled_motor_is_probed_rather_than_commanded)
   zassert_is_null(
     find_set_param(TEST_MOTOR0_ID, PARAM_IQ_REF), "a disabled motor must not be commanded");
 
-  /* The probe is slow, so it may not have come round yet; when it does it must
-   * be a presence request and nothing else. */
   for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
-    zassert_true(
-      (frame_type(&captured[i]) == TYPE_GET_ID) || (frame_type(&captured[i]) == TYPE_STOP),
-      "unexpected frame type %u while disabled", frame_type(&captured[i]));
+    zassert_equal(
+      frame_type(&captured[i]), TYPE_STOP, "unexpected frame type %u while disabled",
+      frame_type(&captured[i]));
   }
+}
+
+ZTEST(robstride_motor, test_disabled_motor_is_polled_often_enough_to_keep_its_position_fresh)
+{
+  /* before_each leaves both motors disabled. The overlay's feedback timeout is
+   * 50 ms, so two polls must fit inside one timeout. */
+  clear_captures();
+  k_msleep(60);
+
+  const struct can_frame * first = find_frame(TEST_MOTOR0_ID, TYPE_STOP, 0);
+
+  zassert_not_null(first, "a disabled motor must be polled");
+  zassert_not_null(
+    find_frame(TEST_MOTOR0_ID, TYPE_STOP, 1), "one poll per timeout would go stale on a lost reply");
+  zassert_equal(first->data[0], 0U, "a poll must not clear the motor's faults");
+}
+
+ZTEST(robstride_motor, test_the_reply_to_a_poll_gives_a_disabled_motor_a_fresh_position)
+{
+  struct motor_feedback feedback;
+
+  k_msleep(60);
+  inject_feedback(TEST_MOTOR0_ID, 1000U, 0U, 0U, 0);
+
+  zassert_ok(motor_get_feedback(motor0, &feedback), "a disabled motor's reply is a measurement");
+  zassert_false(feedback.stale, "the reply has just arrived");
+  zassert_true(
+    (feedback.valid_mask & MOTOR_FEEDBACK_POSITION) != 0U, "the reply carries the position");
 }
 
 ZTEST(robstride_motor, test_disable_stops_the_motor_without_waiting_for_the_interval)
