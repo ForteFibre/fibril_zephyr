@@ -50,5 +50,13 @@
 			reg = <4>;
 			model = "rs00";
 		};
+
+		/* Only the test whose controller takes part of a burst uses it, so
+		 * the gains it sets reach no other test. */
+		motor5: motor@5 {
+			compatible = "robstride,motor";
+			reg = <5>;
+			model = "rs00";
+		};
 	};
 };

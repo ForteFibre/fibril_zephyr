@@ -25,6 +25,7 @@
 #define TEST_MOTOR1_ID 0x01U
 #define TEST_MOTOR2_ID 0x02U
 #define TEST_MOTOR4_ID 0x04U
+#define TEST_MOTOR5_ID 0x05U
 
 #define TYPE_GET_ID 0x00U
 #define TYPE_OP_CONTROL 0x01U
@@ -72,6 +73,7 @@ static const struct device * const motor1 = DEVICE_DT_GET(DT_NODELABEL(motor1));
 static const struct device * const motor2 = DEVICE_DT_GET(DT_NODELABEL(motor2));
 static const struct device * const motor3 = DEVICE_DT_GET(DT_NODELABEL(motor3));
 static const struct device * const motor4 = DEVICE_DT_GET(DT_NODELABEL(motor4));
+static const struct device * const motor5 = DEVICE_DT_GET(DT_NODELABEL(motor5));
 
 #define CAPTURE_MAX 64
 
@@ -84,6 +86,13 @@ static struct can_filter rx_filter;
 /* Makes can_send() refuse the way a controller with a full transmit queue
  * does, for the tests that check what the driver does with the refusal. */
 static atomic_t send_fails;
+
+/* Makes can_send() take only this many frames per tick and refuse the rest,
+ * the way a controller with that many transmit buffers does when the driver
+ * hands it a burst. 0 takes everything. */
+static atomic_t send_queue_depth;
+static int64_t send_queue_tick;
+static atomic_t send_queue_used;
 
 /* Makes can_send() accept the frame and then report that it never reached the
  * wire, the way a controller on a bus that nobody acknowledges does. */
@@ -134,6 +143,7 @@ static struct sim_motor sims[] = {
   {.id = TEST_MOTOR0_ID},
   {.id = TEST_MOTOR1_ID},
   {.id = TEST_MOTOR2_ID},
+  {.id = TEST_MOTOR5_ID},
 };
 
 /* Answers no read. */
@@ -248,6 +258,19 @@ static int test_fake_can_send(
 
   if (atomic_get(&send_fails) != 0) {
     return -EAGAIN;
+  }
+
+  if (atomic_get(&send_queue_depth) != 0) {
+    const int64_t tick = k_uptime_ticks();
+
+    if (tick != send_queue_tick) {
+      send_queue_tick = tick;
+      atomic_set(&send_queue_used, 0);
+    }
+
+    if (atomic_inc(&send_queue_used) >= atomic_get(&send_queue_depth)) {
+      return -EAGAIN;
+    }
   }
 
   if (captured_count < CAPTURE_MAX) {
@@ -442,6 +465,7 @@ static void before_each(void * fixture)
   fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
 
   atomic_set(&send_fails, 0);
+  atomic_set(&send_queue_depth, 0);
   atomic_set(&send_completes_with_error, 0);
   atomic_set(&send_swallows_completion, 0);
   atomic_set(&send_defers_completion, 0);
@@ -452,6 +476,7 @@ static void before_each(void * fixture)
   (void)motor_disable(motor0);
   (void)motor_disable(motor1);
   (void)motor_disable(motor2);
+  (void)motor_disable(motor5);
   k_msleep(CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 2);
   clear_captures();
 }
@@ -972,13 +997,39 @@ ZTEST(robstride_motor, test_disabled_motor_is_probed_rather_than_commanded)
   zassert_is_null(
     find_set_param(TEST_MOTOR0_ID, PARAM_IQ_REF), "a disabled motor must not be commanded");
 
-  /* The probe is slow, so it may not have come round yet; when it does it must
-   * be a presence request and nothing else. */
   for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
-    zassert_true(
-      (frame_type(&captured[i]) == TYPE_GET_ID) || (frame_type(&captured[i]) == TYPE_STOP),
-      "unexpected frame type %u while disabled", frame_type(&captured[i]));
+    zassert_equal(
+      frame_type(&captured[i]), TYPE_STOP, "unexpected frame type %u while disabled",
+      frame_type(&captured[i]));
   }
+}
+
+ZTEST(robstride_motor, test_disabled_motor_is_polled_often_enough_to_keep_its_position_fresh)
+{
+  /* before_each leaves both motors disabled. The overlay's feedback timeout is
+   * 50 ms, so two polls must fit inside one timeout. */
+  clear_captures();
+  k_msleep(60);
+
+  const struct can_frame * first = find_frame(TEST_MOTOR0_ID, TYPE_STOP, 0);
+
+  zassert_not_null(first, "a disabled motor must be polled");
+  zassert_not_null(
+    find_frame(TEST_MOTOR0_ID, TYPE_STOP, 1), "one poll per timeout would go stale on a lost reply");
+  zassert_equal(first->data[0], 0U, "a poll must not clear the motor's faults");
+}
+
+ZTEST(robstride_motor, test_the_reply_to_a_poll_gives_a_disabled_motor_a_fresh_position)
+{
+  struct motor_feedback feedback;
+
+  k_msleep(60);
+  inject_feedback(TEST_MOTOR0_ID, 1000U, 0U, 0U, 0);
+
+  zassert_ok(motor_get_feedback(motor0, &feedback), "a disabled motor's reply is a measurement");
+  zassert_false(feedback.stale, "the reply has just arrived");
+  zassert_true(
+    (feedback.valid_mask & MOTOR_FEEDBACK_POSITION) != 0U, "the reply carries the position");
 }
 
 ZTEST(robstride_motor, test_disable_stops_the_motor_without_waiting_for_the_interval)
@@ -1120,6 +1171,33 @@ ZTEST(robstride_motor, test_a_stage_that_never_reached_the_wire_is_built_again)
 
   zassert_not_null(find_frame(TEST_MOTOR0_ID, TYPE_ENABLE, 0), "no enable once the bus recovered");
   zassert_not_null(find_set_param(TEST_MOTOR0_ID, PARAM_IQ_REF), "no target once the bus recovered");
+}
+
+ZTEST(robstride_motor, test_a_write_batch_longer_than_the_transmit_queue_still_reaches_the_enable)
+{
+  const struct robstride_mode_params params = {
+    .position_kp = 30.0F,
+    .velocity_kp = 2.0F,
+    .velocity_ki = 0.02F,
+    .current_kp = 0.05F,
+    .current_ki = 0.01F,
+  };
+
+  zassert_ok(robstride_set_current(motor5, 1.0F));
+  zassert_ok(robstride_set_mode_params(motor5, ROBSTRIDE_MODE_CURRENT, &params));
+
+  atomic_set(&send_queue_depth, 3);
+  enable_and_settle(motor5);
+  /* Each batch takes two intervals to get out, so the handshake takes about
+   * twice as long as on a controller that takes the whole burst. */
+  k_msleep(HANDSHAKE_MS * 2);
+
+  zassert_not_null(find_set_param(TEST_MOTOR5_ID, PARAM_LIMIT_CUR), "no current limit write");
+  zassert_not_null(find_set_param(TEST_MOTOR5_ID, PARAM_CUR_KP), "no current loop gain write");
+  zassert_not_null(find_set_param(TEST_MOTOR5_ID, PARAM_CUR_KI), "no current loop integral write");
+  zassert_not_null(
+    find_frame(TEST_MOTOR5_ID, TYPE_ENABLE, 0),
+    "a batch the controller could only take part of must not hold the enable back");
 }
 
 ZTEST(robstride_motor, test_a_handshake_stage_the_bus_refused_is_built_again)

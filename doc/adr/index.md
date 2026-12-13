@@ -59,6 +59,7 @@
 | [0024](0024-motor-class-si-units.md) | 汎用 motor クラスの指令と feedback を float の SI 単位にする | Proposed |
 | [0025](0025-runtime-device-connection.md) | 機器の接続を、ビルドではなく起動時の param で決める | Proposed |
 | [0026](0026-composite-encoder-and-motor.md) | 合成エンコーダと合成モータを、MdMotor とは別のブロック型にし、MdMotor は速度を別のエンコーダから取れるようにする | Proposed |
+| [0027](0027-robstride-poll-while-disabled.md) | 無効な RobStride を停止フレームで問い合わせ、位置を新しく保つ | Accepted |
 
 ```{toctree}
 :maxdepth: 1
@@ -90,4 +91,5 @@
 0024-motor-class-si-units
 0025-runtime-device-connection
 0026-composite-encoder-and-motor
+0027-robstride-poll-while-disabled
 ```
