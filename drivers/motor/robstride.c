@@ -274,6 +274,8 @@ struct robstride_motor_data
   /* The reads for param_to_verify have gone out, and verify_deadline_ms is
    * when to stop waiting for their replies. */
   bool verify_sent;
+  /* Reads of the batch the controller has not taken yet. */
+  uint16_t verify_to_send;
   int64_t verify_deadline_ms;
   /* Writes of the batch being verified, against
    * CONFIG_MOTOR_ROBSTRIDE_VERIFY_RETRIES. */
@@ -532,6 +534,7 @@ static bool robstride_slot_matches(
 static void robstride_requeue_slots(struct robstride_motor_data * data, uint16_t slots)
 {
   data->param_to_verify &= (uint16_t)~slots;
+  data->verify_to_send &= (uint16_t)~slots;
   data->param_to_write |= slots;
 }
 
@@ -667,6 +670,7 @@ static void robstride_restart_handshake(struct robstride_motor_data * data)
   data->param_to_write = robstride_required_slots(data);
   data->param_to_verify = 0U;
   data->verify_sent = false;
+  data->verify_to_send = 0U;
   data->verify_attempts = 0U;
   data->ref_sent = false;
   data->enable_sent = false;
@@ -838,18 +842,29 @@ static size_t robstride_build_tx(
 
   if (data->param_to_verify != 0U) {
     if (!data->verify_sent) {
-      for (int slot = 0; slot < ROBSTRIDE_SLOT_COUNT; ++slot) {
-        if ((data->param_to_verify & BIT(slot)) == 0U) {
+      data->verify_sent = true;
+      data->verify_to_send = data->param_to_verify;
+    }
+
+    if (data->verify_to_send != 0U) {
+      uint16_t batch = 0U;
+
+      for (int slot = 0; (slot < ROBSTRIDE_SLOT_COUNT) && (count < ROBSTRIDE_TX_BURST); ++slot) {
+        if ((data->verify_to_send & BIT(slot)) == 0U) {
           continue;
         }
 
         ctxs[count] = &data->tx_ctx[ROBSTRIDE_TX_STAGE_PARAM_VERIFY];
         robstride_build_get_param(&frames[count++], master, motor_id, robstride_slot_index[slot]);
+        batch |= (uint16_t)BIT(slot);
       }
 
-      data->verify_sent = true;
+      data->verify_to_send &= (uint16_t)~batch;
+      /* Counted from the last read out, so a batch the controller took in
+       * parts still gets the full time for its replies. */
       data->verify_deadline_ms = now + ROBSTRIDE_VERIFY_TIMEOUT_MS;
       *stage = ROBSTRIDE_TX_STAGE_PARAM_VERIFY;
+      *slots = batch;
       return count;
     }
 
@@ -1006,8 +1021,9 @@ static void robstride_retry_param_writes(struct robstride_motor_data * data, uin
 /*
  * Undo what robstride_build_tx() marked done, so the step is built again on
  * the next interval. The command repeats on its own and the probe comes round
- * again on its own interval, so neither has anything to take back. A lost read
- * is left to the readback timeout, which writes the batch again.
+ * again on its own interval, so neither has anything to take back. A read the
+ * controller refused goes out again; one lost after that is left to the
+ * readback timeout, which writes the batch again.
  */
 static void robstride_retry_tx_stage(
   struct robstride_motor_data * data, enum robstride_tx_stage stage, uint16_t slots)
@@ -1019,6 +1035,9 @@ static void robstride_retry_tx_stage(
     case ROBSTRIDE_TX_STAGE_PARAM_WRITE:
       robstride_retry_param_writes(data, slots);
       break;
+    case ROBSTRIDE_TX_STAGE_PARAM_VERIFY:
+      data->verify_to_send |= (uint16_t)(slots & data->param_to_verify);
+      break;
     case ROBSTRIDE_TX_STAGE_REF:
       data->ref_sent = false;
       break;
@@ -1028,6 +1047,28 @@ static void robstride_retry_tx_stage(
     default:
       break;
   }
+}
+
+/*
+ * The slot a write or read frame stands for. A write's context names it; the
+ * reads share one context, so theirs comes from the index in the frame.
+ */
+static uint16_t robstride_frame_slot_bit(
+  const struct can_frame * frame, const struct robstride_tx_ctx * ctx)
+{
+  if (ctx->stage != ROBSTRIDE_TX_STAGE_PARAM_VERIFY) {
+    return (uint16_t)BIT(ctx->slot);
+  }
+
+  const uint16_t index = sys_get_le16(&frame->data[0]);
+
+  for (int slot = 0; slot < ROBSTRIDE_SLOT_COUNT; ++slot) {
+    if (robstride_slot_index[slot] == index) {
+      return (uint16_t)BIT(slot);
+    }
+  }
+
+  return 0U;
 }
 
 static void robstride_bus_tx_work_handler(struct k_work * work)
@@ -1076,10 +1117,20 @@ static void robstride_bus_tx_work_handler(struct k_work * work)
     count = robstride_build_tx(motor_dev, frames, ctxs, now, &stage, &slots);
     k_spin_unlock(&data->lock, key);
 
+    /* A batch can be longer than the controller's transmit queue. Only the
+     * frames that did not get in go back, or the batch would be built and cut
+     * short again on every interval. */
+    uint16_t unsent_slots = 0U;
+
     for (size_t f = 0; f < count; ++f) {
       if (robstride_motor_send_ctx(motor_dev, &frames[f], ctxs[f]) != 0) {
         queued = false;
+        unsent_slots |= robstride_frame_slot_bit(&frames[f], ctxs[f]);
       }
+    }
+
+    if ((stage == ROBSTRIDE_TX_STAGE_PARAM_WRITE) || (stage == ROBSTRIDE_TX_STAGE_PARAM_VERIFY)) {
+      slots = unsent_slots;
     }
 
     if (queued) {
