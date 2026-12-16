@@ -4,9 +4,10 @@
  *
  * Shell commands for inspecting AMT21x encoders on a running target.
  *
- * The devices are enumerated from the devicetree rather than looked up by name
- * through the generic device registry, which keeps the commands from being
- * pointed at something that is not an AMT21 encoder.
+ * The devices are enumerated from the devicetree, plus the encoders assigned to
+ * the buses' run-time slots, rather than looked up by name through the generic
+ * device registry, which keeps the commands from being pointed at something
+ * that is not an AMT21 encoder.
  */
 
 #include <inttypes.h>
@@ -52,6 +53,20 @@ static const struct device * amt21_find(
       return list[i];
     }
   }
+
+#if CONFIG_ENCODER_AMT21_RUNTIME_SLOTS > 0
+  /* Run-time slots are not devicetree children; find them through the buses.
+   * They hold encoders, so the bus commands do not look here. */
+  for (size_t b = 0; (list == amt21_encoders) && (b < ARRAY_SIZE(amt21_buses)); ++b) {
+    for (uint8_t i = 0; i < CONFIG_ENCODER_AMT21_RUNTIME_SLOTS; ++i) {
+      const struct device * dev = amt21_bus_slot(amt21_buses[b], i);
+
+      if ((dev != NULL) && (strcmp(dev->name, name) == 0)) {
+        return dev;
+      }
+    }
+  }
+#endif
 
   shell_error(sh, "%s is not an AMT21 device on this target", name);
 
@@ -314,6 +329,7 @@ static int cmd_bus_stats(const struct shell * sh, size_t argc, char ** argv)
   shell_print(sh, "  framing      %u", stats.framing_errors);
   shell_print(sh, "  overrun      %u", stats.overrun_errors);
   shell_print(sh, "  stray bytes  %u", stats.stray_bytes);
+  shell_print(sh, "  scan us      %u (max %u)", stats.last_scan_us, stats.max_scan_us);
 
   return 0;
 }

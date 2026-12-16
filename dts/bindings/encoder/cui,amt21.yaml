@@ -69,15 +69,28 @@ properties:
 
   inter-command-delay-us:
     type: int
-    default: 100
+    default: 10
     description: |
       Quiet time inserted after a transaction completes, before the next
       command byte is sent. This applies both between the position and turns
       reads of one encoder and between two different encoders.
 
       Sending commands back to back without this gap is the most common cause
-      of dropped responses. The value matches the delay used by the vendor
-      sample code.
+      of dropped responses. The datasheet does not specify a minimum: an
+      AMT213 at 2 Mbps does not answer a command sent with no gap and does
+      answer one sent 10 us after the previous response, which is the
+      default. Below that is untested. The vendor sample code uses 100 us.
+
+      rx-quiet-period-us also holds the next command back, so the gap seen on
+      the bus is the larger of the two, counted from the end of the response.
+
+      This gap is the largest part of what each transaction costs the bus at
+      2 Mbps, where the bytes themselves take about 20 us, so it is what
+      decides how many encoders fit in poll-interval-us.
+
+      AMT21-compatible nodes that tell a command from another node's response
+      by the idle time before it need that idle time here as well; keep the
+      effective gap above their threshold when one shares the bus.
 
   rx-quiet-period-us:
     type: int
