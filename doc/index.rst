@@ -22,6 +22,7 @@ API リファレンスは Doxygen が別に生成する。
    drivers/odrive
    drivers/qdec_stm32
    drivers/r6093u
+   drivers/wt901
    drivers/robomaster
    drivers/robomaster_encoder
    drivers/robstride

@@ -25,6 +25,8 @@
 #define TEST_MOTOR1_ID 0x01U
 #define TEST_MOTOR2_ID 0x02U
 #define TEST_MOTOR4_ID 0x04U
+/* What the run-time slot tests give a slot, clear of every child's reg. */
+#define TEST_SLOT_ID 0x20U
 
 #define TYPE_GET_ID 0x00U
 #define TYPE_OP_CONTROL 0x01U
@@ -72,6 +74,22 @@ static const struct device * const motor1 = DEVICE_DT_GET(DT_NODELABEL(motor1));
 static const struct device * const motor2 = DEVICE_DT_GET(DT_NODELABEL(motor2));
 static const struct device * const motor3 = DEVICE_DT_GET(DT_NODELABEL(motor3));
 static const struct device * const motor4 = DEVICE_DT_GET(DT_NODELABEL(motor4));
+static const struct device * const robstride_bus = DEVICE_DT_GET(DT_NODELABEL(robstride_test));
+
+/* slots.overlay adds a second bus whose master-can-id can collide with a motor
+ * CAN ID, on a controller that another driver has already started. */
+#define HAS_LOW_MASTER_BUS DT_NODE_EXISTS(DT_NODELABEL(robstride_low_master))
+
+#if HAS_LOW_MASTER_BUS
+#define TEST_LOW_MASTER_ID DT_PROP(DT_NODELABEL(robstride_low_master), master_can_id)
+static const struct device * const low_master_bus =
+  DEVICE_DT_GET(DT_NODELABEL(robstride_low_master));
+static const struct device * const low_master_can = DEVICE_DT_GET(DT_NODELABEL(test_can1));
+#endif
+
+/* Frames sent on any controller but test_can, which the tests below do not
+ * otherwise look at. */
+static atomic_t other_can_sent;
 
 #define CAPTURE_MAX 64
 
@@ -134,6 +152,7 @@ static struct sim_motor sims[] = {
   {.id = TEST_MOTOR0_ID},
   {.id = TEST_MOTOR1_ID},
   {.id = TEST_MOTOR2_ID},
+  {.id = TEST_SLOT_ID},
 };
 
 /* Answers no read. */
@@ -161,7 +180,9 @@ static int test_fake_can_add_rx_filter(
   const struct device * dev, can_rx_callback_t callback, void * user_data,
   const struct can_filter * filter)
 {
-  ARG_UNUSED(dev);
+  if (dev != test_can) {
+    return 1;
+  }
 
   rx_callback = callback;
   rx_user_data = user_data;
@@ -246,6 +267,16 @@ static int test_fake_can_send(
 {
   ARG_UNUSED(timeout);
 
+  if (dev != test_can) {
+    atomic_inc(&other_can_sent);
+
+    if (callback != NULL) {
+      callback(dev, 0, user_data);
+    }
+
+    return 0;
+  }
+
   if (atomic_get(&send_fails) != 0) {
     return -EAGAIN;
   }
@@ -287,7 +318,15 @@ static int test_fake_can_send(
 
 static int test_fake_can_start(const struct device * dev)
 {
+#if HAS_LOW_MASTER_BUS
+  /* What can_start() reports for a controller another driver started. */
+  if (dev == low_master_can) {
+    return -EALREADY;
+  }
+#else
   ARG_UNUSED(dev);
+#endif
+
   return 0;
 }
 
@@ -452,6 +491,10 @@ static void before_each(void * fixture)
   (void)motor_disable(motor0);
   (void)motor_disable(motor1);
   (void)motor_disable(motor2);
+#if CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS >= 3
+  /* Refused with -ENODEV until the slot test has assigned it. */
+  (void)motor_disable(robstride_bus_slot(robstride_bus, 1));
+#endif
   k_msleep(CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 2);
   clear_captures();
 }
@@ -1622,3 +1665,168 @@ ZTEST(robstride_motor, test_one_reply_answers_both_an_api_read_and_the_readback)
     find_set_param(TEST_MOTOR0_ID, PARAM_LIMIT_CUR),
     "the same reply must confirm the run mode and let the handshake go on");
 }
+
+ZTEST(robstride_motor, test_a_bus_has_exactly_the_configured_number_of_slots)
+{
+  for (uint8_t i = 0; i < CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS; ++i) {
+    zassert_not_null(robstride_bus_slot(robstride_bus, i), "slot %u missing", i);
+  }
+
+  zassert_is_null(robstride_bus_slot(robstride_bus, CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS));
+  zassert_is_null(robstride_bus_slot(motor0, 0), "a motor is not a bus");
+  zassert_is_null(robstride_bus_slot(test_can, 0), "a controller is not a bus");
+  zassert_is_null(robstride_bus_slot(NULL, 0));
+}
+
+ZTEST(robstride_motor, test_slot_assign_rejects_a_device_that_is_not_a_slot)
+{
+  zassert_equal(robstride_slot_assign(motor0, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(test_can, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(NULL, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+}
+
+#if CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS >= 3
+
+/*
+ * Slot 0 of the test bus is never assigned, slot 1 is assigned once by the
+ * handshake test below and slot 2 only ever collides with it, so the tests do
+ * not depend on the order they run in.
+ */
+
+static bool any_frame_to(uint8_t target)
+{
+  for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
+    if (frame_target(&captured[i]) == target) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+ZTEST(robstride_motor, test_an_unassigned_slot_sends_nothing_and_refuses_the_motor_calls)
+{
+  const struct device * slot = robstride_bus_slot(robstride_bus, 0);
+  const struct robstride_mode_params params = {.current_kp = 0.1F};
+  const struct robstride_motion_target target = {0};
+  struct robstride_limits limits = {.current = 1.0F, .velocity = 1.0F, .torque = 1.0F};
+  struct robstride_feedback si;
+  struct motor_feedback fb;
+  struct motor_info info;
+  float value;
+
+  zassert_true(device_is_ready(slot));
+  zassert_equal(motor_enable(slot), -ENODEV);
+  zassert_equal(motor_disable(slot), -ENODEV);
+  zassert_equal(motor_set_output(slot, MOTOR_OUTPUT_MODE_CURRENT, 1.0F), -ENODEV);
+  zassert_ok(motor_get_info(slot, &info), "the class description does not need a motor");
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV);
+  zassert_equal(robstride_set_position(slot, 1.0F), -ENODEV);
+  zassert_equal(robstride_set_motion_target(slot, &target), -ENODEV);
+  zassert_equal(robstride_set_limits(slot, &limits), -ENODEV);
+  zassert_equal(robstride_get_limits(slot, &limits), -ENODEV);
+  zassert_equal(robstride_set_mode_params(slot, ROBSTRIDE_MODE_CURRENT, &params), -ENODEV);
+  zassert_equal(robstride_set_zero(slot), -ENODEV);
+  zassert_equal(robstride_save_parameters(slot), -ENODEV);
+  zassert_equal(robstride_clear_faults(slot), -ENODEV);
+  zassert_equal(robstride_set_parameter(slot, PARAM_LIMIT_CUR, 1.0F), -ENODEV);
+  zassert_equal(robstride_get_parameter(slot, PARAM_LIMIT_CUR, &value), -ENODEV);
+
+  /* An unassigned slot's ID field is 0, so a frame from motor 0 must not
+   * reach it. */
+  inject_feedback(0U, 1000U, 32767U, 32767U, 250);
+
+  zassert_equal(motor_get_feedback(slot, &fb), -ENODATA);
+  zassert_false(fb.online);
+  zassert_equal(robstride_get_feedback(slot, &si), -ENODATA);
+  zassert_false(si.online);
+
+  /* Two probe periods: a slot that were on the motor list would be probed. */
+  k_msleep(1100);
+
+  zassert_false(any_frame_to(0U), "an unassigned slot must send nothing");
+}
+
+ZTEST(robstride_motor, test_an_assigned_slot_completes_the_handshake_and_is_commanded_like_a_child)
+{
+  const struct device * slot = robstride_bus_slot(robstride_bus, 1);
+  const struct device * other = robstride_bus_slot(robstride_bus, 2);
+  struct robstride_feedback si;
+  struct robstride_limits limits;
+
+  zassert_equal(
+    robstride_slot_assign(slot, 0U, ROBSTRIDE_MODEL_RS00), -EINVAL, "CAN IDs start at 1");
+  zassert_equal(robstride_slot_assign(slot, 128U, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(slot, TEST_SLOT_ID, (enum robstride_model)2), -EINVAL);
+  zassert_equal(
+    robstride_slot_assign(slot, TEST_MOTOR1_ID, ROBSTRIDE_MODEL_RS00), -EADDRINUSE,
+    "a child already has this CAN ID");
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV, "a refused assignment assigns nothing");
+
+  zassert_ok(robstride_slot_assign(slot, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS05));
+  zassert_equal(
+    robstride_slot_assign(slot, TEST_SLOT_ID + 1U, ROBSTRIDE_MODEL_RS00), -EALREADY);
+  zassert_equal(
+    robstride_slot_assign(other, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EADDRINUSE,
+    "another slot already has this CAN ID");
+
+  zassert_ok(robstride_get_limits(slot, &limits));
+  zassert_within(limits.current, 11.0F, 0.001F, "an assigned slot takes the model's limits");
+  zassert_within(limits.velocity, RS05_VELOCITY_MAX, 0.001F);
+  zassert_within(limits.torque, 5.5F, 0.001F);
+
+  clear_captures();
+  zassert_ok(robstride_set_current(slot, 1.0F));
+  enable_and_settle(slot);
+
+  const struct can_frame * run_mode = find_set_param(TEST_SLOT_ID, PARAM_RUN_MODE);
+  const struct can_frame * limit_cur = find_set_param(TEST_SLOT_ID, PARAM_LIMIT_CUR);
+  const struct can_frame * limit_spd = find_set_param(TEST_SLOT_ID, PARAM_LIMIT_SPD);
+
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_STOP, 0), "no stop frame");
+  zassert_not_null(run_mode, "no run mode write");
+  zassert_equal(sys_get_le32(&run_mode->data[4]), 3U, "current is run mode 3");
+  zassert_not_null(limit_cur, "no current limit");
+  zassert_within(frame_param_float(limit_cur), 11.0F, 0.001F);
+  zassert_not_null(limit_spd, "no velocity limit");
+  zassert_within(frame_param_float(limit_spd), RS05_VELOCITY_MAX, 0.001F);
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_ENABLE, 0), "no enable frame");
+  zassert_true(
+    count_set_param(TEST_SLOT_ID, PARAM_IQ_REF) >= 2U,
+    "the target goes before the enable and then as the command on every interval");
+
+  zassert_ok(robstride_get_feedback(slot, &si), "the slot must take its motor's feedback");
+  zassert_true(si.online);
+  zassert_true(si.configured);
+
+  zassert_ok(motor_disable(slot));
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_STOP, 1), "no stop frame on disable");
+}
+
+#endif
+
+#if HAS_LOW_MASTER_BUS
+
+ZTEST(robstride_motor, test_slot_assign_rejects_the_bus_master_can_id)
+{
+  const struct device * slot = robstride_bus_slot(low_master_bus, 0);
+
+  zassert_equal(robstride_slot_assign(slot, TEST_LOW_MASTER_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV, "a refused assignment assigns nothing");
+}
+
+ZTEST(robstride_motor, test_a_controller_another_driver_started_carries_the_bus)
+{
+  const struct device * slot = robstride_bus_slot(low_master_bus, 1);
+
+  zassert_ok(robstride_slot_assign(slot, TEST_LOW_MASTER_ID + 1U, ROBSTRIDE_MODEL_RS00));
+
+  atomic_set(&other_can_sent, 0);
+  /* Longer than the presence probe period. */
+  k_msleep(600);
+
+  zassert_true(
+    atomic_get(&other_can_sent) > 0, "can_start() answering -EALREADY must leave the bus started");
+}
+
+#endif

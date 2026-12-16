@@ -117,6 +117,21 @@ void encoder_accum_reset(struct encoder_accum * accum, int64_t start, uint64_t r
 void encoder_accum_invalidate(struct encoder_accum * accum);
 
 /**
+ * @brief Mark that the counter went unobserved for a while.
+ *
+ * The accumulator, its offset and its position stay. The next update continues
+ * across the gap by the shorter way round (less than half a span), which is
+ * right as long as the counter moved less than that while unobserved. That
+ * update produces no velocity, because the gap is not a sample interval.
+ *
+ * Use encoder_accum_invalidate() instead when the device can say where it is
+ * (a multi-turn counter), so the rebuild does not have to assume anything.
+ *
+ * @param accum Accumulator to mark.
+ */
+void encoder_accum_mark_gap(struct encoder_accum * accum);
+
+/**
  * @brief Whether the accumulator has a reading to continue from.
  *
  * @param accum Accumulator to query.

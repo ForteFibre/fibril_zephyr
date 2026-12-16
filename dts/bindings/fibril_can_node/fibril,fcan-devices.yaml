@@ -60,3 +60,10 @@ properties:
       The cui,amt21 bus that run-time AMT21 entries go on. Needs
       CONFIG_ENCODER_AMT21_RUNTIME_SLOTS; the Devices table assigns its
       entries to the bus's slots in order.
+
+  actuator-cans:
+    type: phandles
+    description: |
+      The classic CAN controllers the board's RobStride and ODrive buses are
+      on. Their bitrate is the Devices parameter actuator_can/bitrate,
+      applied when the connection settles, before any actuator is assigned.

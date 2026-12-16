@@ -53,16 +53,34 @@
 #define DISPATCH_MS 20
 
 static const struct device * const test_can = DEVICE_DT_GET(DT_NODELABEL(test_can0));
+static const struct device * const test_can1 = DEVICE_DT_GET(DT_NODELABEL(test_can1));
+static const struct device * const test_can2 = DEVICE_DT_GET(DT_NODELABEL(test_can2));
 static const struct device * const axis0 = DEVICE_DT_GET(DT_NODELABEL(axis0));
 static const struct device * const axis1 = DEVICE_DT_GET(DT_NODELABEL(axis1));
+static const struct device * const multi_axis7 = DEVICE_DT_GET(DT_NODELABEL(multi_axis7));
+static const struct device * const multi_axis8 = DEVICE_DT_GET(DT_NODELABEL(multi_axis8));
+
+#define MULTI_AXIS7_NODE_ID 7U
+#define MULTI_AXIS8_NODE_ID 8U
+/* The node ID the run-time slot tests give slot 0. */
+#define SLOT_NODE_ID 9U
 
 #define CAPTURE_MAX 32
 
 static struct can_frame captured[CAPTURE_MAX];
+static const struct device * captured_dev[CAPTURE_MAX];
 static size_t captured_count;
-static can_rx_callback_t rx_callback;
-static void * rx_user_data;
-static struct can_filter rx_filters[4];
+
+/* Every receive filter added on any of the fake controllers. */
+struct rx_filter_entry
+{
+  const struct device * dev;
+  can_rx_callback_t callback;
+  void * user_data;
+  struct can_filter filter;
+};
+
+static struct rx_filter_entry rx_filters[32];
 static size_t rx_filter_count;
 
 /* Frames with this command are refused at queueing, as a full controller does. */
@@ -95,18 +113,35 @@ static int test_fake_can_add_rx_filter(
   const struct device * dev, can_rx_callback_t callback, void * user_data,
   const struct can_filter * filter)
 {
-  ARG_UNUSED(dev);
-
-  rx_callback = callback;
-  rx_user_data = user_data;
-
-  if (rx_filter_count < ARRAY_SIZE(rx_filters)) {
-    rx_filters[rx_filter_count] = *filter;
+  if (rx_filter_count >= ARRAY_SIZE(rx_filters)) {
+    return -ENOSPC;
   }
 
+  rx_filters[rx_filter_count] = (struct rx_filter_entry){
+    .dev = dev,
+    .callback = callback,
+    .user_data = user_data,
+    .filter = *filter,
+  };
   rx_filter_count++;
 
   return (int)rx_filter_count;
+}
+
+/* Receive filters on dev that take every frame from node_id. */
+static size_t count_node_filters(const struct device * dev, uint8_t node_id)
+{
+  size_t count = 0;
+
+  for (size_t i = 0; i < rx_filter_count; ++i) {
+    if ((rx_filters[i].dev == dev) &&
+        (rx_filters[i].filter.id == ((uint32_t)node_id << NODE_SHIFT)) &&
+        (rx_filters[i].filter.mask == 0x7E0U) && (rx_filters[i].filter.flags == 0U)) {
+      count++;
+    }
+  }
+
+  return count;
 }
 
 static int test_fake_can_send(
@@ -145,6 +180,7 @@ static int test_fake_can_send(
 
   if (captured_count < CAPTURE_MAX) {
     captured[captured_count] = *frame;
+    captured_dev[captured_count] = dev;
   }
 
   captured_count++;
@@ -167,8 +203,7 @@ static int test_fake_can_send(
 
 static int test_fake_can_start(const struct device * dev)
 {
-  ARG_UNUSED(dev);
-  return 0;
+  return (dev == test_can2) ? -EALREADY : 0;
 }
 
 static int odrive_test_init(void)
@@ -206,6 +241,7 @@ static void clear_captures(void)
 {
   captured_count = 0;
   memset(captured, 0, sizeof(captured));
+  memset(captured_dev, 0, sizeof(captured_dev));
 }
 
 static const struct can_frame * find_frame(uint8_t node_id, uint16_t cmd)
@@ -225,6 +261,20 @@ static size_t count_frames(uint8_t node_id, uint16_t cmd)
 
   for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
     if ((frame_node_id(&captured[i]) == node_id) && (frame_cmd(&captured[i]) == cmd)) {
+      count++;
+    }
+  }
+
+  return count;
+}
+
+static size_t count_frames_on(const struct device * dev, uint8_t node_id, uint16_t cmd)
+{
+  size_t count = 0;
+
+  for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
+    if ((captured_dev[i] == dev) && (frame_node_id(&captured[i]) == node_id) &&
+        (frame_cmd(&captured[i]) == cmd)) {
       count++;
     }
   }
@@ -259,7 +309,9 @@ static size_t index_of(uint8_t node_id, uint16_t cmd)
   return SIZE_MAX;
 }
 
-static void inject(uint8_t node_id, uint16_t cmd, const uint8_t data[8], uint8_t len)
+/* Deliver a frame received on dev to every filter there that takes it. */
+static void inject_on(
+  const struct device * dev, uint8_t node_id, uint16_t cmd, const uint8_t data[8], uint8_t len)
 {
   struct can_frame frame = {
     .id = ((uint32_t)node_id << NODE_SHIFT) | cmd,
@@ -269,8 +321,28 @@ static void inject(uint8_t node_id, uint16_t cmd, const uint8_t data[8], uint8_t
 
   memcpy(frame.data, data, len);
 
-  zassert_not_null(rx_callback, "driver never registered an RX filter");
-  rx_callback(test_can, &frame, rx_user_data);
+  for (size_t i = 0; i < rx_filter_count; ++i) {
+    const struct can_filter * filter = &rx_filters[i].filter;
+
+    if ((rx_filters[i].dev == dev) && ((filter->flags & CAN_FILTER_IDE) == 0U) &&
+        ((frame.id & filter->mask) == (filter->id & filter->mask))) {
+      rx_filters[i].callback(dev, &frame, rx_filters[i].user_data);
+    }
+  }
+}
+
+static void inject(uint8_t node_id, uint16_t cmd, const uint8_t data[8], uint8_t len)
+{
+  inject_on(test_can, node_id, cmd, data, len);
+}
+
+static void inject_heartbeat_on(
+  const struct device * dev, uint8_t node_id, enum odrive_axis_state state)
+{
+  uint8_t data[8] = {0};
+
+  data[4] = (uint8_t)state;
+  inject_on(dev, node_id, CMD_HEARTBEAT, data, 8U);
 }
 
 static void inject_heartbeat_with_trajectory(
@@ -413,6 +485,7 @@ static void odrive_before(void * fixture)
   /* can_fake resets its fakes in a ztest rule before every test. */
   fake_can_send_fake.custom_fake = test_fake_can_send;
   fake_can_start_fake.custom_fake = test_fake_can_start;
+  fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
   refuse_count = 0;
   lose_count = 0;
   hold_count = 0;
@@ -427,10 +500,15 @@ static void odrive_before(void * fixture)
   (void)motor_disable(axis1);
   (void)odrive_set_state_callback(axis0, NULL, NULL);
   (void)odrive_set_feedback_callback(axis0, NULL, NULL);
+#if CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS > 0
+  /* -ENODEV until a test assigns it. */
+  (void)motor_disable(odrive_bus_slot(DEVICE_DT_GET(DT_NODELABEL(odrive_test)), 0));
+#endif
 
   /* Ends the idle requests the disables above leave behind. */
   inject_heartbeat(AXIS0_NODE_ID, ODRIVE_AXIS_STATE_IDLE, 0U);
   inject_heartbeat(AXIS1_NODE_ID, ODRIVE_AXIS_STATE_IDLE, 0U);
+  inject_heartbeat(SLOT_NODE_ID, ODRIVE_AXIS_STATE_IDLE, 0U);
 
   memset(&state_record, 0, sizeof(state_record));
   memset(&feedback_record, 0, sizeof(feedback_record));
@@ -444,20 +522,17 @@ ZTEST_SUITE(odrive, NULL, odrive_suite_setup, odrive_before, NULL, NULL);
 
 ZTEST(odrive, test_each_axis_gets_its_own_receive_filter)
 {
-  zassert_equal(rx_filter_count, 2U, "expected one filter per axis, got %u",
-                (unsigned int)rx_filter_count);
+  zassert_equal(count_node_filters(test_can, AXIS0_NODE_ID), 1U,
+                "axis0 needs one standard-ID filter on the node ID bits");
+  zassert_equal(count_node_filters(test_can, AXIS1_NODE_ID), 1U,
+                "axis1 needs one standard-ID filter on the node ID bits");
 
-  for (size_t i = 0; i < 2U; ++i) {
-    zassert_equal(rx_filters[i].mask, 0x7E0U, "filter %u masks the wrong bits", (unsigned int)i);
-    zassert_equal(rx_filters[i].flags, 0U, "filter %u is not a standard-ID filter",
+  for (size_t i = 0; i < rx_filter_count; ++i) {
+    zassert_equal(rx_filters[i].filter.mask, 0x7E0U, "filter %u masks the wrong bits",
+                  (unsigned int)i);
+    zassert_equal(rx_filters[i].filter.flags, 0U, "filter %u is not a standard-ID filter",
                   (unsigned int)i);
   }
-
-  const bool axis0_first = rx_filters[0].id == ((uint32_t)AXIS0_NODE_ID << NODE_SHIFT);
-  const size_t other = axis0_first ? 1U : 0U;
-
-  zassert_equal(rx_filters[other].id, (uint32_t)AXIS1_NODE_ID << NODE_SHIFT,
-                "no filter matches axis1's node ID");
 }
 
 ZTEST(odrive, test_enable_clears_errors_then_sets_mode_then_requests_closed_loop)
@@ -1399,4 +1474,232 @@ ZTEST(odrive, test_refused_axis_state_request_keeps_the_idle_request_going)
 
   zassert_true(count_axis_state_requests(AXIS0_NODE_ID, ODRIVE_AXIS_STATE_IDLE) > 0U,
                "a request that never went out cancelled the idle requests");
+}
+
+#if CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS > 0
+
+static const struct device * const odrive_bus = DEVICE_DT_GET(DT_NODELABEL(odrive_test));
+
+static const struct device * slot(uint8_t index)
+{
+  const struct device * dev = odrive_bus_slot(odrive_bus, index);
+
+  zassert_not_null(dev, "the bus has no slot %u", (unsigned int)index);
+
+  return dev;
+}
+
+/* Slot 0 gets SLOT_NODE_ID in whichever test needs it first. */
+static const struct device * assigned_slot0(void)
+{
+  const int ret = odrive_slot_assign(slot(0), SLOT_NODE_ID, true);
+
+  zassert_true((ret == 0) || (ret == -EALREADY), "assigning slot 0 failed (%d)", ret);
+
+  return slot(0);
+}
+
+ZTEST(odrive, test_bus_slot_exists_only_below_the_configured_count_and_only_on_a_bus)
+{
+  zassert_not_null(odrive_bus_slot(odrive_bus, 0), "slot 0 is missing");
+  zassert_not_null(odrive_bus_slot(odrive_bus, CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS - 1),
+                   "the last slot is missing");
+  zassert_is_null(odrive_bus_slot(odrive_bus, CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS),
+                  "a slot past the configured count was returned");
+  zassert_is_null(odrive_bus_slot(axis0, 0), "an axis was taken for a bus");
+  zassert_is_null(odrive_bus_slot(NULL, 0), "NULL was taken for a bus");
+  zassert_not_equal(odrive_bus_slot(odrive_bus, 0), odrive_bus_slot(odrive_bus, 1),
+                    "two slot numbers returned the same device");
+}
+
+/* Slot 1 is never assigned by any test. */
+ZTEST(odrive, test_unassigned_slot_sends_nothing_and_refuses_every_command)
+{
+  const struct device * dev = slot(1);
+  struct motor_feedback feedback;
+  struct odrive_feedback snapshot;
+  struct motor_info info;
+
+  zassert_equal(motor_enable(dev), -ENODEV, "motor_enable() took an unassigned slot");
+  zassert_equal(motor_disable(dev), -ENODEV, "motor_disable() took an unassigned slot");
+  zassert_equal(motor_set_output(dev, MOTOR_OUTPUT_MODE_TORQUE, 1.0F), -ENODEV,
+                "motor_set_output() took an unassigned slot");
+  zassert_equal(odrive_set_torque(dev, 1.0F), -ENODEV, "a target was stored");
+  zassert_equal(odrive_set_input_mode(dev, ODRIVE_INPUT_MODE_PASSTHROUGH), -ENODEV,
+                "an input mode was stored");
+  zassert_equal(odrive_set_limits(dev, 1.0F, 1.0F), -ENODEV, "limits were sent");
+  zassert_equal(odrive_clear_errors(dev), -ENODEV, "Clear_Errors was sent");
+  zassert_equal(odrive_estop(dev), -ENODEV, "Estop was sent");
+  zassert_equal(odrive_request_axis_state(dev, ODRIVE_AXIS_STATE_IDLE), -ENODEV,
+                "a state request was sent");
+  zassert_equal(odrive_set_state_callback(dev, record_state, &state_record), -ENODEV,
+                "a callback was registered");
+  zassert_equal(motor_get_feedback(dev, &feedback), -ENODATA,
+                "an unassigned slot did not read as never heard from");
+  zassert_false(feedback.online, "an unassigned slot reads as online");
+  zassert_equal(odrive_get_feedback(dev, &snapshot), -ENODATA,
+                "an unassigned slot did not read as never heard from");
+  zassert_ok(motor_get_info(dev, &info));
+
+  k_sleep(K_MSEC(TICK_MS * 3));
+
+  zassert_equal(captured_count, 0U, "an unassigned slot put %u frames on the bus",
+                (unsigned int)captured_count);
+}
+
+ZTEST(odrive, test_slot_assign_refuses_what_is_not_a_slot_and_node_ids_out_of_range)
+{
+  zassert_equal(odrive_slot_assign(NULL, 10U, false), -EINVAL, "NULL was assigned");
+  zassert_equal(odrive_slot_assign(axis0, 10U, false), -EINVAL,
+                "a devicetree child was taken for a slot");
+  zassert_equal(odrive_slot_assign(odrive_bus, 10U, false), -EINVAL,
+                "the bus was taken for a slot");
+  zassert_equal(odrive_slot_assign(slot(1), 63U, false), -EINVAL,
+                "the unconfigured node ID 63 was assigned");
+  zassert_equal(odrive_slot_assign(slot(1), 64U, false), -EINVAL,
+                "a node ID past 6 bits was assigned");
+  zassert_equal(motor_enable(slot(1)), -ENODEV, "a refused assignment left the slot assigned");
+}
+
+ZTEST(odrive, test_slot_assign_refuses_a_node_id_another_axis_on_the_bus_has)
+{
+  zassert_equal(odrive_slot_assign(slot(1), AXIS1_NODE_ID, false), -EADDRINUSE,
+                "a devicetree child's node ID was assigned again");
+
+  (void)assigned_slot0();
+
+  zassert_equal(odrive_slot_assign(slot(1), SLOT_NODE_ID, false), -EADDRINUSE,
+                "another slot's node ID was assigned again");
+  zassert_equal(motor_enable(slot(1)), -ENODEV, "a refused assignment left the slot assigned");
+}
+
+ZTEST(odrive, test_slot_assigned_twice_is_refused)
+{
+  const struct device * dev = assigned_slot0();
+
+  zassert_equal(odrive_slot_assign(dev, 10U, false), -EALREADY,
+                "a slot took a second node ID");
+}
+
+ZTEST(odrive, test_assigned_slot_is_driven_like_a_devicetree_child)
+{
+  const struct device * dev = assigned_slot0();
+  struct motor_feedback feedback;
+
+  zassert_equal(count_node_filters(test_can, SLOT_NODE_ID), 1U,
+                "the assigned slot has no receive filter of its own");
+
+  zassert_ok(motor_enable(dev));
+  k_sleep(K_MSEC(ARM_MS));
+
+  const size_t clear = index_of(SLOT_NODE_ID, CMD_CLEAR_ERRORS);
+  const size_t mode = index_of(SLOT_NODE_ID, CMD_SET_CONTROLLER_MODE);
+  const size_t state = index_of(SLOT_NODE_ID, CMD_SET_AXIS_STATE);
+
+  zassert_not_equal(clear, SIZE_MAX, "Clear_Errors was never sent");
+  zassert_not_equal(state, SIZE_MAX, "Set_Axis_State was never sent");
+  zassert_true((clear < mode) && (mode < state), "the arming stages are out of order");
+
+  inject_heartbeat(SLOT_NODE_ID, ODRIVE_AXIS_STATE_CLOSED_LOOP_CONTROL, 0U);
+  k_sleep(K_MSEC(TICK_MS));
+  zassert_ok(odrive_set_torque(dev, 0.5F));
+  inject_heartbeat(SLOT_NODE_ID, ODRIVE_AXIS_STATE_CLOSED_LOOP_CONTROL, 0U);
+  k_sleep(K_MSEC(TICK_MS * 2));
+
+  const struct can_frame * frame = find_frame(SLOT_NODE_ID, CMD_SET_INPUT_TORQUE);
+
+  zassert_not_null(frame, "no torque setpoint for the armed slot");
+  zassert_within(frame_float(frame, 0), 0.5F, 0.0001F, "wrong torque on the wire");
+
+  inject_heartbeat(SLOT_NODE_ID, ODRIVE_AXIS_STATE_CLOSED_LOOP_CONTROL, 0U);
+  inject_estimates(SLOT_NODE_ID, 1.0F, 0.0F);
+  inject_temperature(SLOT_NODE_ID, 40.0F, 35.0F);
+
+  zassert_ok(motor_get_feedback(dev, &feedback));
+  zassert_equal(feedback.position, 65536, "the slot's estimates did not reach the class");
+  zassert_true((feedback.valid_mask & MOTOR_FEEDBACK_TEMPERATURE) != 0U,
+               "has_motor_thermistor given at assignment was not applied");
+
+  zassert_ok(motor_disable(dev));
+  zassert_not_null(find_frame(SLOT_NODE_ID, CMD_SET_AXIS_STATE), "no idle request");
+}
+
+#endif /* CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS > 0 */
+
+static void odrive_multi_before(void * fixture)
+{
+  ARG_UNUSED(fixture);
+
+  fake_can_send_fake.custom_fake = test_fake_can_send;
+  fake_can_start_fake.custom_fake = test_fake_can_start;
+  fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
+  refuse_count = 0;
+  lose_count = 0;
+  hold_count = 0;
+  mailboxes = 0;
+  clear_captures();
+}
+
+ZTEST_SUITE(odrive_multi, NULL, NULL, odrive_multi_before, NULL, NULL);
+
+ZTEST(odrive_multi, test_every_axis_gets_a_receive_filter_on_every_controller)
+{
+  zassert_equal(count_node_filters(test_can1, MULTI_AXIS7_NODE_ID), 1U, "no filter on can1");
+  zassert_equal(count_node_filters(test_can2, MULTI_AXIS7_NODE_ID), 1U, "no filter on can2");
+  zassert_equal(count_node_filters(test_can1, MULTI_AXIS8_NODE_ID), 1U, "no filter on can1");
+  zassert_equal(count_node_filters(test_can2, MULTI_AXIS8_NODE_ID), 1U, "no filter on can2");
+  zassert_equal(count_node_filters(test_can, MULTI_AXIS7_NODE_ID), 0U,
+                "a filter landed on a controller of another bus");
+}
+
+/* can2 answered -EALREADY to can_start(), so this also shows it counts as started. */
+ZTEST(odrive_multi, test_axis_not_heard_from_is_commanded_on_every_controller)
+{
+  zassert_ok(odrive_set_limits(multi_axis8, 1.0F, 1.0F));
+
+  zassert_equal(count_frames_on(test_can1, MULTI_AXIS8_NODE_ID, CMD_SET_LIMITS), 1U,
+                "Set_Limits did not go out on can1");
+  zassert_equal(count_frames_on(test_can2, MULTI_AXIS8_NODE_ID, CMD_SET_LIMITS), 1U,
+                "Set_Limits did not go out on can2");
+
+  zassert_ok(motor_enable(multi_axis8));
+  k_sleep(K_MSEC(ARM_MS));
+
+  zassert_true(count_frames_on(test_can1, MULTI_AXIS8_NODE_ID, CMD_CLEAR_ERRORS) > 0U,
+               "the arming stages did not go out on can1");
+  zassert_true(count_frames_on(test_can2, MULTI_AXIS8_NODE_ID, CMD_CLEAR_ERRORS) > 0U,
+               "the arming stages did not go out on can2");
+
+  zassert_equal(motor_disable(multi_axis8), 0, "the idle request was not taken by both");
+}
+
+ZTEST(odrive_multi, test_axis_is_commanded_only_on_the_controller_it_was_last_heard_on)
+{
+  inject_heartbeat_on(test_can2, MULTI_AXIS7_NODE_ID, ODRIVE_AXIS_STATE_IDLE);
+  zassert_ok(odrive_set_limits(multi_axis7, 1.0F, 1.0F));
+
+  zassert_equal(count_frames_on(test_can1, MULTI_AXIS7_NODE_ID, CMD_SET_LIMITS), 0U,
+                "a frame went to a controller the axis is not on");
+  zassert_equal(count_frames_on(test_can2, MULTI_AXIS7_NODE_ID, CMD_SET_LIMITS), 1U,
+                "a frame did not go to the controller the axis answered on");
+
+  zassert_ok(motor_enable(multi_axis7));
+  k_sleep(K_MSEC(ARM_MS));
+
+  zassert_equal(count_frames_on(test_can1, MULTI_AXIS7_NODE_ID, CMD_CLEAR_ERRORS), 0U,
+                "an arming stage went to a controller the axis is not on");
+  zassert_true(count_frames_on(test_can2, MULTI_AXIS7_NODE_ID, CMD_CLEAR_ERRORS) > 0U,
+               "the arming stages did not go to the controller the axis answered on");
+
+  zassert_ok(motor_disable(multi_axis7));
+  clear_captures();
+
+  /* The cable moved to the other port. */
+  inject_heartbeat_on(test_can1, MULTI_AXIS7_NODE_ID, ODRIVE_AXIS_STATE_IDLE);
+  zassert_ok(odrive_set_limits(multi_axis7, 1.0F, 1.0F));
+
+  zassert_equal(count_frames_on(test_can1, MULTI_AXIS7_NODE_ID, CMD_SET_LIMITS), 1U,
+                "the driver did not follow the axis to the other controller");
+  zassert_equal(count_frames_on(test_can2, MULTI_AXIS7_NODE_ID, CMD_SET_LIMITS), 0U,
+                "a frame still went to the controller the axis left");
 }

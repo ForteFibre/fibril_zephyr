@@ -18,6 +18,9 @@
 LOG_MODULE_REGISTER(motor_odrive, CONFIG_MOTOR_LOG_LEVEL);
 
 #define ODRIVE_START_RETRY_MS 500
+#define ODRIVE_MAX_CANS 4
+/* Controller of an axis that has not been heard from yet. */
+#define ODRIVE_CAN_UNKNOWN 0xFFU
 
 /*
  * The identifier is node_id in bits 10..5 and cmd_id in bits 4..0, so one
@@ -102,7 +105,11 @@ struct odrive_tx_ctx
 
 struct odrive_bus_config
 {
-  const struct device * can_dev;
+  const struct device * const * can_devs;
+  size_t can_count;
+  /* The bus's CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS axes, unassigned until
+   * odrive_slot_assign(). */
+  const struct device * const * slots;
   k_thread_stack_t * workq_stack;
   size_t workq_stack_size;
   uint32_t heartbeat_timeout_ms;
@@ -120,7 +127,7 @@ struct odrive_bus_data
   /* Runs the application callbacks, so a slow one cannot delay the commands. */
   struct k_work_q workq;
   struct k_work dispatch_work;
-  bool started;
+  bool started[ODRIVE_MAX_CANS];
   int64_t last_start_retry;
   /*
    * Axis the command interval starts from. It moves to the first axis the
@@ -130,16 +137,23 @@ struct odrive_bus_data
   size_t tx_start;
 };
 
+/* Written once by odrive_slot_assign() for a run-time slot, before the slot
+ * joins the bus's list, and read-only afterwards like a devicetree child's. */
 struct odrive_axis_config
 {
   const struct device * bus;
   uint8_t node_id;
   bool has_motor_thermistor;
+  /* Has a node ID: always for a devicetree child, after assignment for a slot. */
+  bool assigned;
 };
 
 struct odrive_axis_data
 {
   struct k_spinlock lock;
+
+  /* Index into can_devs of the controller the axis was last heard on. */
+  uint8_t can_idx;
 
   /* What the application asked for. */
   bool enabled;
@@ -292,11 +306,14 @@ static const struct device * odrive_find_axis(struct odrive_bus_data * bus, uint
   return NULL;
 }
 
-/* An idle or estop request is being queued. Caller holds the axis lock. */
-static void odrive_idle_queued(struct odrive_axis_data * data, int64_t now)
+/*
+ * An idle or estop request is being queued on count controllers, each of
+ * which reports it separately. Caller holds the axis lock.
+ */
+static void odrive_idle_queued(struct odrive_axis_data * data, int64_t now, uint32_t count)
 {
-  /* Bounded by the controller's TX queue, so it cannot wrap. */
-  data->idle_in_flight++;
+  /* Bounded by the controllers' TX queues, so it cannot wrap. */
+  data->idle_in_flight += count;
   data->stop_queued_ms = now;
 }
 
@@ -379,29 +396,97 @@ static void odrive_tx_done(const struct device * can_dev, int error, void * user
 }
 
 /*
- * The result covers queueing only. can_send() with no completion callback
- * waits for the frame to reach the wire with K_FOREVER, which would park the
- * transmit work, and the whole system work queue with it, on a bus nobody
- * acknowledges. Delivery is reported through odrive_tx_done() instead; pass
- * NULL for a frame whose loss needs no follow-up.
+ * Controllers a frame for this axis goes to: the one it was last heard on, or
+ * every one of them until it has been heard. Caller holds the axis lock.
  */
-static int odrive_axis_send(
-  const struct device * axis_dev, const struct can_frame * frame, struct odrive_tx_ctx * ctx)
+static uint32_t odrive_axis_targets(const struct device * axis_dev)
 {
   const struct odrive_axis_config * config = axis_dev->config;
   const struct odrive_bus_config * bus_config = config->bus->config;
-  struct odrive_bus_data * bus = config->bus->data;
+  const struct odrive_axis_data * data = axis_dev->data;
 
-  if (!bus->started) {
-    return -EIO;
+  if (data->can_idx == ODRIVE_CAN_UNKNOWN) {
+    return BIT_MASK(bus_config->can_count);
   }
 
-  return can_send(bus_config->can_dev, frame, K_NO_WAIT, odrive_tx_done, ctx);
+  return BIT(data->can_idx);
 }
 
 /*
- * Bring up a bus that would not start earlier. Throttled, because can_start()
- * on a controller stuck in initialisation mode costs a hardware timeout.
+ * Queue frame on every controller in targets. Returns 0 when all of them took
+ * it, and otherwise the error of one that did not (-EIO for a controller that
+ * has not started), with those controllers in *refused.
+ *
+ * The result covers queueing only. can_send() with no completion callback
+ * waits for the frame to reach the wire with K_FOREVER, which would park the
+ * transmit work, and the whole system work queue with it, on a bus nobody
+ * acknowledges. Delivery is reported through odrive_tx_done(), once per
+ * controller that took the frame; pass a NULL ctx for a frame whose loss
+ * needs no follow-up.
+ */
+static int odrive_send(
+  const struct device * bus_dev, uint32_t targets, const struct can_frame * frame,
+  struct odrive_tx_ctx * ctx, uint32_t * refused)
+{
+  const struct odrive_bus_config * bus_config = bus_dev->config;
+  struct odrive_bus_data * bus = bus_dev->data;
+  int ret = 0;
+
+  *refused = 0U;
+
+  for (size_t i = 0; i < bus_config->can_count; ++i) {
+    if ((targets & BIT(i)) == 0U) {
+      continue;
+    }
+
+    const int sent = bus->started[i] ? can_send(
+                                         bus_config->can_devs[i], frame, K_NO_WAIT,
+                                         odrive_tx_done, ctx)
+                                     : -EIO;
+
+    if (sent != 0) {
+      *refused |= BIT(i);
+      ret = sent;
+    }
+  }
+
+  return ret;
+}
+
+/* Send a frame whose loss needs no follow-up. */
+static int odrive_axis_send(const struct device * axis_dev, const struct can_frame * frame)
+{
+  const struct odrive_axis_config * config = axis_dev->config;
+  struct odrive_axis_data * data = axis_dev->data;
+  k_spinlock_key_t key = k_spin_lock(&data->lock);
+  const uint32_t targets = odrive_axis_targets(axis_dev);
+  uint32_t refused;
+
+  k_spin_unlock(&data->lock, key);
+
+  return odrive_send(config->bus, targets, frame, NULL, &refused);
+}
+
+/*
+ * Take back a stage whose frame the controllers in refused did not queue.
+ * Caller holds the axis lock.
+ */
+static void odrive_tx_refused(
+  struct odrive_axis_data * data, enum odrive_tx_stage stage, uint32_t refused)
+{
+  /* An idle request is counted in flight once per controller it was meant for. */
+  const unsigned int times =
+    (stage == ODRIVE_TX_STAGE_IDLE) ? (unsigned int)__builtin_popcount(refused) : 1U;
+
+  for (unsigned int i = 0; i < times; ++i) {
+    odrive_tx_failed(data, stage);
+  }
+}
+
+/*
+ * Bring up any controller that would not start earlier. Throttled, because
+ * can_start() on a controller stuck in initialisation mode costs a hardware
+ * timeout. Another driver may have started a shared controller already.
  */
 static void odrive_bus_retry_start(const struct device * dev)
 {
@@ -409,17 +494,23 @@ static void odrive_bus_retry_start(const struct device * dev)
   struct odrive_bus_data * data = dev->data;
   const int64_t now = k_uptime_get();
 
-  if (data->started || ((now - data->last_start_retry) < ODRIVE_START_RETRY_MS)) {
+  if ((now - data->last_start_retry) < ODRIVE_START_RETRY_MS) {
     return;
   }
 
   data->last_start_retry = now;
 
-  const int ret = can_start(config->can_dev);
+  for (size_t i = 0; i < config->can_count; ++i) {
+    if (data->started[i]) {
+      continue;
+    }
 
-  if ((ret == 0) || (ret == -EALREADY)) {
-    data->started = true;
-    LOG_INF("CAN bus started");
+    const int ret = can_start(config->can_devs[i]);
+
+    if ((ret == 0) || (ret == -EALREADY)) {
+      data->started[i] = true;
+      LOG_INF("CAN bus %u started", (unsigned int)i);
+    }
   }
 }
 
@@ -481,10 +572,11 @@ static bool odrive_build_setpoint(
  * Produce the frame this axis owes the bus in this interval. One arming stage
  * per interval keeps the burst short; the axis is armed a few intervals after
  * it is enabled. The stage is marked done here, before the frame is sent, and
- * odrive_tx_failed() takes it back if the frame does not go out.
+ * odrive_tx_failed() takes it back if the frame does not go out. targets are
+ * the controllers the frame will be offered to.
  */
 static enum odrive_tx_stage odrive_build_tx(
-  const struct device * axis_dev, struct can_frame * frame, int64_t now)
+  const struct device * axis_dev, struct can_frame * frame, int64_t now, uint32_t targets)
 {
   const struct odrive_axis_config * config = axis_dev->config;
   struct odrive_axis_data * data = axis_dev->data;
@@ -501,7 +593,7 @@ static enum odrive_tx_stage odrive_build_tx(
         ((now - data->idle_sent_ms) >= CONFIG_MOTOR_ODRIVE_STATE_RETRY_MS)) {
       odrive_build_set_axis_state(frame, node_id, ODRIVE_AXIS_STATE_IDLE);
       data->idle_sent_ms = now;
-      odrive_idle_queued(data, now);
+      odrive_idle_queued(data, now, (uint32_t)__builtin_popcount(targets));
       return ODRIVE_TX_STAGE_IDLE;
     }
 
@@ -600,19 +692,35 @@ static void odrive_check_timeout(const struct device * axis_dev, int64_t now)
   data->pending |= ODRIVE_PENDING_STATE;
 }
 
+/*
+ * Copy the bus's list under its lock. A slot joins the list from another
+ * thread, and its configuration has to be seen complete with it.
+ */
+static void odrive_bus_snapshot(
+  struct odrive_bus_data * bus, const struct device * axes[CONFIG_MOTOR_ODRIVE_MAX_AXES])
+{
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
+
+  memcpy(axes, bus->axes, sizeof(bus->axes));
+  k_spin_unlock(&bus->lock, key);
+}
+
 static void odrive_bus_tx_work_handler(struct k_work * work)
 {
   struct odrive_bus_data * bus = CONTAINER_OF(work, struct odrive_bus_data, tx_work);
   const int64_t now = k_uptime_get();
   const size_t start = bus->tx_start;
-  bool refused = false;
+  const struct device * axes[CONFIG_MOTOR_ODRIVE_MAX_AXES];
+  /* Controllers that refused a frame in this burst. */
+  uint32_t refused_cans = 0U;
   bool notify = false;
 
   odrive_bus_retry_start(bus->dev);
+  odrive_bus_snapshot(bus, axes);
 
-  for (size_t n = 0; n < ARRAY_SIZE(bus->axes); ++n) {
-    const size_t i = (start + n) % ARRAY_SIZE(bus->axes);
-    const struct device * axis_dev = bus->axes[i];
+  for (size_t n = 0; n < ARRAY_SIZE(axes); ++n) {
+    const size_t i = (start + n) % ARRAY_SIZE(axes);
+    const struct device * axis_dev = axes[i];
 
     if (axis_dev == NULL) {
       continue;
@@ -622,13 +730,19 @@ static void odrive_bus_tx_work_handler(struct k_work * work)
     struct can_frame frame;
     k_spinlock_key_t key;
     enum odrive_tx_stage stage = ODRIVE_TX_STAGE_NONE;
+    uint32_t targets;
+    uint32_t refused;
 
     key = k_spin_lock(&data->lock);
     odrive_check_timeout(axis_dev, now);
+    targets = odrive_axis_targets(axis_dev);
 
-    /* Once the controller refuses one frame it refuses the rest of the burst. */
-    if (!refused) {
-      stage = odrive_build_tx(axis_dev, &frame, now);
+    /*
+     * Once a controller refuses one frame it refuses the rest of the burst.
+     * An axis not heard from yet needs every controller to take its frame.
+     */
+    if ((targets & refused_cans) == 0U) {
+      stage = odrive_build_tx(axis_dev, &frame, now, targets);
     }
 
     notify = notify || (data->pending != 0U);
@@ -638,13 +752,16 @@ static void odrive_bus_tx_work_handler(struct k_work * work)
       continue;
     }
 
-    if (odrive_axis_send(axis_dev, &frame, &data->tx_ctx[stage]) != 0) {
+    if (odrive_send(bus->dev, targets, &frame, &data->tx_ctx[stage], &refused) != 0) {
       key = k_spin_lock(&data->lock);
-      odrive_tx_failed(data, stage);
+      odrive_tx_refused(data, stage, refused);
       k_spin_unlock(&data->lock, key);
 
-      refused = true;
-      bus->tx_start = i;
+      if (refused_cans == 0U) {
+        bus->tx_start = i;
+      }
+
+      refused_cans |= refused;
     }
   }
 
@@ -738,9 +855,12 @@ static void odrive_bus_dispatch_work_handler(struct k_work * work)
 {
   struct odrive_bus_data * bus = CONTAINER_OF(work, struct odrive_bus_data, dispatch_work);
   const int64_t now = k_uptime_get();
+  const struct device * axes[CONFIG_MOTOR_ODRIVE_MAX_AXES];
 
-  for (size_t i = 0; i < ARRAY_SIZE(bus->axes); ++i) {
-    const struct device * axis_dev = bus->axes[i];
+  odrive_bus_snapshot(bus, axes);
+
+  for (size_t i = 0; i < ARRAY_SIZE(axes); ++i) {
+    const struct device * axis_dev = axes[i];
 
     if (axis_dev == NULL) {
       continue;
@@ -786,7 +906,7 @@ static void odrive_bus_dispatch_work_handler(struct k_work * work)
 
 /* Returns true when the application has something new to be told about. */
 static bool odrive_handle_heartbeat(
-  const struct device * axis_dev, const struct can_frame * frame, int64_t now)
+  const struct device * axis_dev, const struct can_frame * frame, uint8_t can_idx, int64_t now)
 {
   struct odrive_axis_data * data = axis_dev->data;
   const uint32_t active_errors = sys_get_le32(&frame->data[0]);
@@ -808,6 +928,7 @@ static bool odrive_handle_heartbeat(
   data->online = true;
   data->heartbeat_ms = now;
   data->timestamp_ms = now;
+  data->can_idx = can_idx;
 
   if (axis_state == ODRIVE_AXIS_STATE_CLOSED_LOOP_CONTROL) {
     /* doc/drivers/odrive.md, under recovery, says why state_on_wire. */
@@ -841,7 +962,8 @@ static bool odrive_handle_heartbeat(
 }
 
 static bool odrive_handle_frame(
-  const struct device * axis_dev, uint16_t cmd, const struct can_frame * frame, int64_t now)
+  const struct device * axis_dev, uint16_t cmd, const struct can_frame * frame, uint8_t can_idx,
+  int64_t now)
 {
   struct odrive_axis_data * data = axis_dev->data;
   const float first = odrive_get_float(&frame->data[0]);
@@ -903,6 +1025,9 @@ static bool odrive_handle_frame(
 
   *stamp = now;
   data->timestamp_ms = now;
+  /* Only what the ODrive itself sends: another host's commands carry the
+   * same node ID. */
+  data->can_idx = can_idx;
   k_spin_unlock(&data->lock, key);
 
   return notify;
@@ -912,19 +1037,32 @@ static void odrive_rx_callback(
   const struct device * can_dev, struct can_frame * frame, void * user_data)
 {
   const struct device * bus_dev = user_data;
+  const struct odrive_bus_config * bus_config = bus_dev->config;
   struct odrive_bus_data * bus = bus_dev->data;
   const int64_t now = k_uptime_get();
-
-  ARG_UNUSED(can_dev);
+  uint8_t can_idx = ODRIVE_CAN_UNKNOWN;
 
   /* CANSimple is 11-bit classic CAN; anything else is not ours. */
   if ((frame->flags & (CAN_FRAME_IDE | CAN_FRAME_RTR)) != 0U) {
     return;
   }
 
+  for (size_t i = 0; i < bus_config->can_count; ++i) {
+    if (bus_config->can_devs[i] == can_dev) {
+      can_idx = (uint8_t)i;
+    }
+  }
+
+  if (can_idx == ODRIVE_CAN_UNKNOWN) {
+    return;
+  }
+
   const uint16_t cmd = (uint16_t)(frame->id & ODRIVE_CMD_MASK);
   const uint8_t node_id = (uint8_t)((frame->id >> ODRIVE_NODE_SHIFT) & 0x3FU);
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
   const struct device * axis_dev = odrive_find_axis(bus, node_id);
+
+  k_spin_unlock(&bus->lock, key);
 
   if (axis_dev == NULL) {
     return;
@@ -938,13 +1076,13 @@ static void odrive_rx_callback(
       return;
     }
 
-    notify = odrive_handle_heartbeat(axis_dev, frame, now);
+    notify = odrive_handle_heartbeat(axis_dev, frame, can_idx, now);
   } else {
     if (can_dlc_to_bytes(frame->dlc) < 8U) {
       return;
     }
 
-    notify = odrive_handle_frame(axis_dev, cmd, frame, now);
+    notify = odrive_handle_frame(axis_dev, cmd, frame, can_idx, now);
   }
 
   /*
@@ -968,9 +1106,11 @@ static int odrive_bus_init(const struct device * dev)
   k_timer_init(&data->tx_timer, odrive_bus_tx_timer_handler, NULL);
   k_timer_user_data_set(&data->tx_timer, data);
 
-  if (!device_is_ready(config->can_dev)) {
-    LOG_ERR("CAN bus not ready");
-    return -ENODEV;
+  for (size_t i = 0; i < config->can_count; ++i) {
+    if (!device_is_ready(config->can_devs[i])) {
+      LOG_ERR("CAN bus %u not ready", (unsigned int)i);
+      return -ENODEV;
+    }
   }
 
   k_work_queue_start(
@@ -983,14 +1123,16 @@ static int odrive_bus_init(const struct device * dev)
    * then never leaves initialisation mode. That is the normal state of a board
    * powered from the debug probe alone, so it must not be fatal. Retry the
    * start from the transmit work, so the bus comes up whenever the motor
-   * supply does.
+   * supply does. -EALREADY is another driver sharing the controller.
    */
-  const int ret = can_start(config->can_dev);
+  for (size_t i = 0; i < config->can_count; ++i) {
+    const int ret = can_start(config->can_devs[i]);
 
-  if ((ret < 0) && (ret != -EALREADY)) {
-    LOG_WRN("CAN bus not startable yet (%d), retrying", ret);
-  } else {
-    data->started = true;
+    if ((ret < 0) && (ret != -EALREADY)) {
+      LOG_WRN("CAN bus %u not startable yet (%d), retrying", (unsigned int)i, ret);
+    } else {
+      data->started[i] = true;
+    }
   }
 
   data->last_start_retry = k_uptime_get();
@@ -1007,41 +1149,49 @@ static int odrive_bus_init(const struct device * dev)
   return 0;
 }
 
-static int odrive_bus_register_axis(
-  const struct device * bus_dev, const struct device * axis_dev, uint8_t node_id)
+/* Put an axis on the bus's list. Caller holds the bus lock. */
+static int odrive_bus_insert_locked(
+  struct odrive_bus_data * bus, const struct device * axis_dev, uint8_t node_id)
 {
-  const struct odrive_bus_config * bus_config = bus_dev->config;
-  struct odrive_bus_data * bus = bus_dev->data;
-  k_spinlock_key_t key;
-  int ret = -ENOSPC;
-
-  if (node_id > ODRIVE_NODE_ID_MAX) {
-    LOG_ERR("Node ID %u is out of range", (unsigned int)node_id);
-    return -EINVAL;
-  }
-
-  key = k_spin_lock(&bus->lock);
-
   if (odrive_find_axis(bus, node_id) != NULL) {
-    k_spin_unlock(&bus->lock, key);
-    LOG_ERR("Node ID %u is already registered", (unsigned int)node_id);
-    return -EALREADY;
+    return -EADDRINUSE;
   }
 
   for (size_t i = 0; i < ARRAY_SIZE(bus->axes); ++i) {
     if (bus->axes[i] == NULL) {
       bus->axes[i] = axis_dev;
-      ret = 0;
-      break;
+      return 0;
+    }
+  }
+
+  return -ENOSPC;
+}
+
+static void odrive_bus_remove(const struct device * bus_dev, const struct device * axis_dev)
+{
+  struct odrive_bus_data * bus = bus_dev->data;
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
+
+  for (size_t i = 0; i < ARRAY_SIZE(bus->axes); ++i) {
+    if (bus->axes[i] == axis_dev) {
+      bus->axes[i] = NULL;
     }
   }
 
   k_spin_unlock(&bus->lock, key);
+}
 
-  if (ret != 0) {
-    return ret;
-  }
-
+/*
+ * Add the axis's receive filter on every controller of the bus, since it may
+ * be on any of them. On failure the filters already added are removed and the
+ * axis is taken off the list: the command interval would otherwise drive an
+ * axis it cannot hear.
+ */
+static int odrive_bus_add_filters(
+  const struct device * bus_dev, const struct device * axis_dev, uint8_t node_id)
+{
+  const struct odrive_bus_config * bus_config = bus_dev->config;
+  int filter_ids[ODRIVE_MAX_CANS];
   const struct can_filter filter = {
     .id = (uint32_t)node_id << ODRIVE_NODE_SHIFT,
     /* Every message this axis sends shares the node ID in bits 10..5. */
@@ -1049,31 +1199,69 @@ static int odrive_bus_register_axis(
     .flags = 0,
   };
 
-  const int filter_id =
-    can_add_rx_filter(bus_config->can_dev, odrive_rx_callback, (void *)bus_dev, &filter);
+  for (size_t i = 0; i < bus_config->can_count; ++i) {
+    filter_ids[i] =
+      can_add_rx_filter(bus_config->can_devs[i], odrive_rx_callback, (void *)bus_dev, &filter);
 
-  if (filter_id < 0) {
-    LOG_ERR("Failed to add RX filter for node %u (%d)", (unsigned int)node_id, filter_id);
-
-    /* Otherwise the command interval would drive an axis it cannot hear. */
-    key = k_spin_lock(&bus->lock);
-
-    for (size_t i = 0; i < ARRAY_SIZE(bus->axes); ++i) {
-      if (bus->axes[i] == axis_dev) {
-        bus->axes[i] = NULL;
-      }
+    if (filter_ids[i] >= 0) {
+      continue;
     }
 
-    k_spin_unlock(&bus->lock, key);
+    LOG_ERR(
+      "Failed to add RX filter for node %u on CAN bus %u (%d)", (unsigned int)node_id,
+      (unsigned int)i, filter_ids[i]);
 
-    return filter_id;
+    for (size_t j = 0; j < i; ++j) {
+      can_remove_rx_filter(bus_config->can_devs[j], filter_ids[j]);
+    }
+
+    odrive_bus_remove(bus_dev, axis_dev);
+
+    return filter_ids[i];
   }
 
   return 0;
 }
 
+static int odrive_bus_register_axis(
+  const struct device * bus_dev, const struct device * axis_dev, uint8_t node_id)
+{
+  struct odrive_bus_data * bus = bus_dev->data;
+  k_spinlock_key_t key;
+  int ret;
+
+  if (node_id > ODRIVE_NODE_ID_MAX) {
+    LOG_ERR("Node ID %u is out of range", (unsigned int)node_id);
+    return -EINVAL;
+  }
+
+  key = k_spin_lock(&bus->lock);
+  ret = odrive_bus_insert_locked(bus, axis_dev, node_id);
+  k_spin_unlock(&bus->lock, key);
+
+  if (ret != 0) {
+    LOG_ERR("Node ID %u not registered (%d)", (unsigned int)node_id, ret);
+    return ret;
+  }
+
+  return odrive_bus_add_filters(bus_dev, axis_dev, node_id);
+}
+
+/*
+ * 0 for an axis that has a node ID. A slot not yet assigned is an axis
+ * device with nothing behind it, so it reports -ENODEV like a device that is
+ * not ready.
+ */
+static int odrive_check_axis(const struct device * dev);
+
 static int odrive_axis_enable(const struct device * dev)
 {
+  const int ret = odrive_check_axis(dev);
+
+  if (ret != 0) {
+    return ret;
+  }
+
   struct odrive_axis_data * data = dev->data;
   k_spinlock_key_t key = k_spin_lock(&data->lock);
 
@@ -1111,13 +1299,15 @@ static int odrive_axis_stop(const struct device * dev, const struct can_frame * 
   const int64_t now = k_uptime_get();
   k_spinlock_key_t key = k_spin_lock(&data->lock);
   const bool was_enabled = data->enabled;
+  const uint32_t targets = odrive_axis_targets(dev);
+  uint32_t refused;
   int ret;
 
   data->enabled = false;
   data->armed = false;
   data->idle_pending = true;
   data->idle_sent_ms = now;
-  odrive_idle_queued(data, now);
+  odrive_idle_queued(data, now, (uint32_t)__builtin_popcount(targets));
   data->clear_errors_pending = false;
   data->mode_sent = false;
   data->state_sent = false;
@@ -1133,11 +1323,11 @@ static int odrive_axis_stop(const struct device * dev, const struct can_frame * 
     k_work_submit_to_queue(&bus->workq, &bus->dispatch_work);
   }
 
-  ret = odrive_axis_send(dev, frame, &data->tx_ctx[ODRIVE_TX_STAGE_IDLE]);
+  ret = odrive_send(config->bus, targets, frame, &data->tx_ctx[ODRIVE_TX_STAGE_IDLE], &refused);
 
   if (ret != 0) {
     key = k_spin_lock(&data->lock);
-    odrive_tx_failed(data, ODRIVE_TX_STAGE_IDLE);
+    odrive_tx_refused(data, ODRIVE_TX_STAGE_IDLE, refused);
     k_spin_unlock(&data->lock, key);
   }
 
@@ -1148,6 +1338,11 @@ static int odrive_axis_disable(const struct device * dev)
 {
   const struct odrive_axis_config * config = dev->config;
   struct can_frame frame;
+  const int ret = odrive_check_axis(dev);
+
+  if (ret != 0) {
+    return ret;
+  }
 
   /* Stopping should not wait for the next command interval. */
   odrive_build_set_axis_state(&frame, config->node_id, ODRIVE_AXIS_STATE_IDLE);
@@ -1158,6 +1353,12 @@ static int odrive_axis_disable(const struct device * dev)
 static int odrive_axis_set_output(
   const struct device * dev, enum motor_output_mode mode, float value)
 {
+  const int ret = odrive_check_axis(dev);
+
+  if (ret != 0) {
+    return ret;
+  }
+
   switch (mode) {
     case MOTOR_OUTPUT_MODE_TORQUE:
       return odrive_set_torque(dev, value);
@@ -1253,16 +1454,9 @@ static int odrive_axis_get_feedback(const struct device * dev, void * feedback)
   return out->stale ? -EAGAIN : 0;
 }
 
-static int odrive_axis_init(const struct device * dev)
+static void odrive_axis_data_init(struct odrive_axis_data * data)
 {
-  const struct odrive_axis_config * config = dev->config;
-  struct odrive_axis_data * data = dev->data;
-
-  if (!device_is_ready(config->bus)) {
-    LOG_ERR("Bus not ready for node %u", (unsigned int)config->node_id);
-    return -ENODEV;
-  }
-
+  data->can_idx = ODRIVE_CAN_UNKNOWN;
   data->control_mode = ODRIVE_CONTROL_MODE_TORQUE;
   data->input_mode = ODRIVE_INPUT_MODE_PASSTHROUGH;
   data->estimates_ms = ODRIVE_NEVER;
@@ -1276,8 +1470,29 @@ static int odrive_axis_init(const struct device * dev)
     data->tx_ctx[i].data = data;
     data->tx_ctx[i].stage = (enum odrive_tx_stage)i;
   }
+}
+
+/* Unused when no bus has a devicetree child. */
+static int __maybe_unused odrive_axis_init(const struct device * dev)
+{
+  const struct odrive_axis_config * config = dev->config;
+
+  odrive_axis_data_init(dev->data);
+
+  if (!device_is_ready(config->bus)) {
+    LOG_ERR("Bus not ready for node %u", (unsigned int)config->node_id);
+    return -ENODEV;
+  }
 
   return odrive_bus_register_axis(config->bus, dev, config->node_id);
+}
+
+/* A slot joins its bus in odrive_slot_assign(). */
+static int __maybe_unused odrive_slot_init(const struct device * dev)
+{
+  odrive_axis_data_init(dev->data);
+
+  return 0;
 }
 
 static const struct motor_driver_api odrive_axis_api = {
@@ -1291,6 +1506,100 @@ static const struct motor_driver_api odrive_axis_api = {
 static bool odrive_is_axis(const struct device * dev)
 {
   return (dev != NULL) && (dev->api == &odrive_axis_api);
+}
+
+static int odrive_check_axis(const struct device * dev)
+{
+  if (!odrive_is_axis(dev)) {
+    return -EINVAL;
+  }
+
+  const struct odrive_axis_config * config = dev->config;
+
+  return config->assigned ? 0 : -ENODEV;
+}
+
+/**
+ * @brief Marker placed in the API slot of a bus device.
+ *
+ * A bus is not a motor and has no class API, but odrive_bus_slot() needs a way
+ * to reject a device that is not an ODrive bus.
+ */
+struct odrive_bus_api
+{
+  uint8_t reserved;
+};
+
+static const struct odrive_bus_api odrive_bus_api;
+
+static bool odrive_is_bus(const struct device * dev)
+{
+  return (dev != NULL) && (dev->api == &odrive_bus_api);
+}
+
+const struct device * odrive_bus_slot(const struct device * bus, uint8_t index)
+{
+  if (!odrive_is_bus(bus) || (index >= CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS)) {
+    return NULL;
+  }
+
+  const struct odrive_bus_config * config = bus->config;
+
+  return config->slots[index];
+}
+
+int odrive_slot_assign(const struct device * slot, uint8_t node_id, bool has_motor_thermistor)
+{
+  if (!odrive_is_axis(slot) || (node_id > ODRIVE_NODE_ID_MAX)) {
+    return -EINVAL;
+  }
+
+  const struct odrive_axis_config * config = slot->config;
+  const struct odrive_bus_config * bus_config = config->bus->config;
+  struct odrive_axis_config * slot_config = NULL;
+
+  /* Only a slot's configuration lives in RAM; a devicetree child's is const. */
+  for (size_t i = 0; i < CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS; ++i) {
+    if (bus_config->slots[i] == slot) {
+      slot_config = (struct odrive_axis_config *)config;
+    }
+  }
+
+  if (slot_config == NULL) {
+    return -EINVAL;
+  }
+
+  struct odrive_bus_data * bus = config->bus->data;
+  k_spinlock_key_t key = k_spin_lock(&bus->lock);
+  int ret = slot_config->assigned ? -EALREADY : 0;
+
+  if (ret == 0) {
+    ret = odrive_bus_insert_locked(bus, slot, node_id);
+  }
+
+  if (ret == 0) {
+    /* Nothing reads these before the unlock publishes the slot on the list. */
+    slot_config->node_id = node_id;
+    slot_config->has_motor_thermistor = has_motor_thermistor;
+    slot_config->assigned = true;
+  }
+
+  k_spin_unlock(&bus->lock, key);
+
+  if (ret != 0) {
+    return ret;
+  }
+
+  ret = odrive_bus_add_filters(config->bus, slot, node_id);
+
+  if (ret != 0) {
+    /* Off the list again, so the slot can be assigned once more. */
+    key = k_spin_lock(&bus->lock);
+    slot_config->assigned = false;
+    k_spin_unlock(&bus->lock, key);
+  }
+
+  return ret;
 }
 
 /* The ODrive has to be told the new mode before the setpoint means it. */
@@ -1325,8 +1634,13 @@ static void odrive_select_mode(
 int odrive_set_position(
   const struct device * dev, float position, float velocity_ff, float torque_ff)
 {
-  if (!odrive_is_axis(dev) || !isfinite(position) || !isfinite(velocity_ff) ||
-      !isfinite(torque_ff)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(position) || !isfinite(velocity_ff) || !isfinite(torque_ff)) {
     return -EINVAL;
   }
 
@@ -1347,7 +1661,13 @@ int odrive_set_position(
 
 int odrive_set_velocity(const struct device * dev, float velocity, float torque_ff)
 {
-  if (!odrive_is_axis(dev) || !isfinite(velocity) || !isfinite(torque_ff)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(velocity) || !isfinite(torque_ff)) {
     return -EINVAL;
   }
 
@@ -1366,7 +1686,13 @@ int odrive_set_velocity(const struct device * dev, float velocity, float torque_
 
 int odrive_set_torque(const struct device * dev, float torque)
 {
-  if (!odrive_is_axis(dev) || !isfinite(torque)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(torque)) {
     return -EINVAL;
   }
 
@@ -1398,7 +1724,13 @@ static bool odrive_input_mode_is_valid(enum odrive_input_mode mode)
 
 int odrive_set_input_mode(const struct device * dev, enum odrive_input_mode mode)
 {
-  if (!odrive_is_axis(dev) || !odrive_input_mode_is_valid(mode)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!odrive_input_mode_is_valid(mode)) {
     return -EINVAL;
   }
 
@@ -1418,8 +1750,10 @@ int odrive_set_input_mode(const struct device * dev, enum odrive_input_mode mode
 int odrive_set_state_callback(
   const struct device * dev, odrive_callback_t callback, void * user_data)
 {
-  if (!odrive_is_axis(dev)) {
-    return -EINVAL;
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
   }
 
   struct odrive_axis_data * data = dev->data;
@@ -1436,8 +1770,10 @@ int odrive_set_state_callback(
 int odrive_set_feedback_callback(
   const struct device * dev, odrive_callback_t callback, void * user_data)
 {
-  if (!odrive_is_axis(dev)) {
-    return -EINVAL;
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
   }
 
   struct odrive_axis_data * data = dev->data;
@@ -1474,7 +1810,13 @@ int odrive_get_feedback(const struct device * dev, struct odrive_feedback * feed
 
 int odrive_set_limits(const struct device * dev, float velocity_limit, float current_limit)
 {
-  if (!odrive_is_axis(dev) || !isfinite(velocity_limit) || !isfinite(current_limit)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(velocity_limit) || !isfinite(current_limit)) {
     return -EINVAL;
   }
 
@@ -1485,13 +1827,19 @@ int odrive_set_limits(const struct device * dev, float velocity_limit, float cur
   odrive_put_float(&frame.data[0], velocity_limit);
   odrive_put_float(&frame.data[4], current_limit);
 
-  return odrive_axis_send(dev, &frame, NULL);
+  return odrive_axis_send(dev, &frame);
 }
 
 int odrive_set_traj_limits(
   const struct device * dev, float velocity_limit, float accel_limit, float decel_limit)
 {
-  if (!odrive_is_axis(dev) || !isfinite(velocity_limit) || !isfinite(accel_limit) ||
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(velocity_limit) || !isfinite(accel_limit) ||
       !isfinite(decel_limit)) {
     return -EINVAL;
   }
@@ -1503,7 +1851,7 @@ int odrive_set_traj_limits(
   odrive_frame_init(&frame, config->node_id, ODRIVE_CMD_SET_TRAJ_VEL_LIMIT, 4U);
   odrive_put_float(&frame.data[0], velocity_limit);
 
-  ret = odrive_axis_send(dev, &frame, NULL);
+  ret = odrive_axis_send(dev, &frame);
 
   if (ret != 0) {
     return ret;
@@ -1513,13 +1861,19 @@ int odrive_set_traj_limits(
   odrive_put_float(&frame.data[0], accel_limit);
   odrive_put_float(&frame.data[4], decel_limit);
 
-  return odrive_axis_send(dev, &frame, NULL);
+  return odrive_axis_send(dev, &frame);
 }
 
 int odrive_set_gains(
   const struct device * dev, float pos_gain, float vel_gain, float vel_integrator_gain)
 {
-  if (!odrive_is_axis(dev) || !isfinite(pos_gain) || !isfinite(vel_gain) ||
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(pos_gain) || !isfinite(vel_gain) ||
       !isfinite(vel_integrator_gain)) {
     return -EINVAL;
   }
@@ -1531,7 +1885,7 @@ int odrive_set_gains(
   odrive_frame_init(&frame, config->node_id, ODRIVE_CMD_SET_POS_GAIN, 4U);
   odrive_put_float(&frame.data[0], pos_gain);
 
-  ret = odrive_axis_send(dev, &frame, NULL);
+  ret = odrive_axis_send(dev, &frame);
 
   if (ret != 0) {
     return ret;
@@ -1541,12 +1895,18 @@ int odrive_set_gains(
   odrive_put_float(&frame.data[0], vel_gain);
   odrive_put_float(&frame.data[4], vel_integrator_gain);
 
-  return odrive_axis_send(dev, &frame, NULL);
+  return odrive_axis_send(dev, &frame);
 }
 
 int odrive_set_absolute_position(const struct device * dev, float position)
 {
-  if (!odrive_is_axis(dev) || !isfinite(position)) {
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
+  }
+
+  if (!isfinite(position)) {
     return -EINVAL;
   }
 
@@ -1556,13 +1916,15 @@ int odrive_set_absolute_position(const struct device * dev, float position)
   odrive_frame_init(&frame, config->node_id, ODRIVE_CMD_SET_ABSOLUTE_POSITION, 4U);
   odrive_put_float(&frame.data[0], position);
 
-  return odrive_axis_send(dev, &frame, NULL);
+  return odrive_axis_send(dev, &frame);
 }
 
 int odrive_clear_errors(const struct device * dev)
 {
-  if (!odrive_is_axis(dev)) {
-    return -EINVAL;
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
   }
 
   const struct odrive_axis_config * config = dev->config;
@@ -1570,13 +1932,15 @@ int odrive_clear_errors(const struct device * dev)
 
   odrive_build_clear_errors(&frame, config->node_id);
 
-  return odrive_axis_send(dev, &frame, NULL);
+  return odrive_axis_send(dev, &frame);
 }
 
 int odrive_estop(const struct device * dev)
 {
-  if (!odrive_is_axis(dev)) {
-    return -EINVAL;
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
   }
 
   const struct odrive_axis_config * config = dev->config;
@@ -1589,8 +1953,10 @@ int odrive_estop(const struct device * dev)
 
 int odrive_request_axis_state(const struct device * dev, enum odrive_axis_state state)
 {
-  if (!odrive_is_axis(dev)) {
-    return -EINVAL;
+  const int check = odrive_check_axis(dev);
+
+  if (check != 0) {
+    return check;
   }
 
   const struct odrive_axis_config * config = dev->config;
@@ -1615,7 +1981,7 @@ int odrive_request_axis_state(const struct device * dev, enum odrive_axis_state 
 
   odrive_build_set_axis_state(&frame, config->node_id, state);
 
-  ret = odrive_axis_send(dev, &frame, NULL);
+  ret = odrive_axis_send(dev, &frame);
 
   /* Nothing was taken over, so the axis is still owed its idle request. */
   if ((ret != 0) && idle_was_pending) {
@@ -1633,12 +1999,55 @@ int odrive_request_axis_state(const struct device * dev, enum odrive_axis_state 
 
 #define DT_DRV_COMPAT odrive_bus
 
+#if CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS > 0
+
+/* Unassigned until odrive_slot_assign(), so the configuration is in RAM. */
+#define ODRIVE_SLOT_DEFINE(idx, inst)                                                       \
+  static struct odrive_axis_data odrive_slot_data_##inst##_##idx;                           \
+  static struct odrive_axis_config odrive_slot_config_##inst##_##idx = {                    \
+    .bus = DEVICE_DT_INST_GET(inst),                                                        \
+  };                                                                                        \
+  DEVICE_DEFINE(                                                                            \
+    odrive_slot_##inst##_##idx, "odrive_" #inst "_slot" #idx, odrive_slot_init, NULL,       \
+    &odrive_slot_data_##inst##_##idx, &odrive_slot_config_##inst##_##idx, POST_KERNEL,      \
+    CONFIG_MOTOR_INIT_PRIORITY, &odrive_axis_api);
+
+#define ODRIVE_SLOT_REF(idx, inst) DEVICE_GET(odrive_slot_##inst##_##idx)
+
+#define ODRIVE_SLOTS_DEFINE(inst)                                                           \
+  LISTIFY(CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS, ODRIVE_SLOT_DEFINE, (), inst)                  \
+  static const struct device * const odrive_slots_##inst[] = {                              \
+    LISTIFY(CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS, ODRIVE_SLOT_REF, (, ), inst)};
+
+#define ODRIVE_SLOTS_REF(inst) odrive_slots_##inst
+
+#else
+
+#define ODRIVE_SLOTS_DEFINE(inst)
+#define ODRIVE_SLOTS_REF(inst) NULL
+
+#endif
+
+#define ODRIVE_CAN_DEV_ELEM(idx, inst) DEVICE_DT_GET(DT_INST_PHANDLE_BY_IDX(inst, cans, idx))
+
 #define ODRIVE_BUS_DEFINE(inst)                                                            \
+  BUILD_ASSERT(                                                                            \
+    DT_INST_PROP_LEN(inst, cans) <= ODRIVE_MAX_CANS,                                       \
+    "Too many CAN devices configured for an ODrive bus");                                  \
+  BUILD_ASSERT(                                                                            \
+    DT_INST_CHILD_NUM_STATUS_OKAY(inst) + CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS <=             \
+      CONFIG_MOTOR_ODRIVE_MAX_AXES,                                                        \
+    "more axes and slots than CONFIG_MOTOR_ODRIVE_MAX_AXES allows");                       \
+  ODRIVE_SLOTS_DEFINE(inst)                                                                \
+  static const struct device * const odrive_can_devs_##inst[] = {                          \
+    LISTIFY(DT_INST_PROP_LEN(inst, cans), ODRIVE_CAN_DEV_ELEM, (, ), inst)};               \
   static K_KERNEL_STACK_DEFINE(                                                            \
     odrive_workq_stack_##inst, CONFIG_MOTOR_ODRIVE_WORKQ_STACK_SIZE);                      \
   static struct odrive_bus_data odrive_bus_data_##inst;                                    \
   static const struct odrive_bus_config odrive_bus_config_##inst = {                       \
-    .can_dev = DEVICE_DT_GET(DT_INST_PHANDLE(inst, can)),                                  \
+    .can_devs = odrive_can_devs_##inst,                                                    \
+    .can_count = DT_INST_PROP_LEN(inst, cans),                                             \
+    .slots = ODRIVE_SLOTS_REF(inst),                                                       \
     .workq_stack = odrive_workq_stack_##inst,                                              \
     .workq_stack_size = K_KERNEL_STACK_SIZEOF(odrive_workq_stack_##inst),                  \
     .heartbeat_timeout_ms = DT_INST_PROP(inst, heartbeat_timeout_ms),                      \
@@ -1647,7 +2056,7 @@ int odrive_request_axis_state(const struct device * dev, enum odrive_axis_state 
   };                                                                                       \
   DEVICE_DT_INST_DEFINE(                                                                   \
     inst, odrive_bus_init, NULL, &odrive_bus_data_##inst, &odrive_bus_config_##inst,       \
-    POST_KERNEL, CONFIG_MOTOR_INIT_PRIORITY, NULL);
+    POST_KERNEL, CONFIG_MOTOR_INIT_PRIORITY, &odrive_bus_api);
 
 DT_INST_FOREACH_STATUS_OKAY(ODRIVE_BUS_DEFINE)
 
@@ -1663,6 +2072,7 @@ DT_INST_FOREACH_STATUS_OKAY(ODRIVE_BUS_DEFINE)
     .bus = DEVICE_DT_GET(DT_INST_PARENT(inst)),                                            \
     .node_id = DT_INST_REG_ADDR(inst),                                                     \
     .has_motor_thermistor = DT_INST_PROP(inst, has_motor_thermistor),                      \
+    .assigned = true,                                                                      \
   };                                                                                       \
   DEVICE_DT_INST_DEFINE(                                                                   \
     inst, odrive_axis_init, NULL, &odrive_axis_data_##inst, &odrive_axis_config_##inst,    \

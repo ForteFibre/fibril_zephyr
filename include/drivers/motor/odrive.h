@@ -53,6 +53,17 @@ extern "C" {
  * and a measurement whose message is disabled never appears in
  * @ref odrive_feedback.valid_mask.
  *
+ * A bus may span several CAN controllers (the @c cans property). An axis's
+ * frames go to every controller until a frame from its node ID arrives, and
+ * from then on only to the controller it was last heard on.
+ *
+ * Besides its devicetree children, each bus has
+ * @c CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS axis devices whose node ID is set at run
+ * time (@ref odrive_bus_slot, @ref odrive_slot_assign). Until it is assigned,
+ * a slot sends and receives nothing; @ref motor_get_feedback and
+ * @ref odrive_get_feedback return @c -ENODATA as for an axis not heard from,
+ * @ref motor_get_info succeeds, and every other call returns @c -ENODEV.
+ *
  * @defgroup motor_odrive ODrive driver
  * @ingroup motor_interface
  * @{
@@ -246,6 +257,7 @@ typedef void (*odrive_callback_t)(
  * @param user_data Opaque value passed back to @p callback.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_state_callback(
   const struct device * dev, odrive_callback_t callback, void * user_data);
@@ -262,6 +274,7 @@ int odrive_set_state_callback(
  * @param user_data Opaque value passed back to @p callback.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_feedback_callback(
   const struct device * dev, odrive_callback_t callback, void * user_data);
@@ -298,6 +311,7 @@ int odrive_get_feedback(const struct device * dev, struct odrive_feedback * feed
  *        to +/-32.767.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or a value is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_position(
   const struct device * dev, float position, float velocity_ff, float torque_ff);
@@ -310,6 +324,7 @@ int odrive_set_position(
  * @param torque_ff Torque feed-forward in Nm.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or a value is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_velocity(const struct device * dev, float velocity, float torque_ff);
 
@@ -320,6 +335,7 @@ int odrive_set_velocity(const struct device * dev, float velocity, float torque_
  * @param torque Torque in Nm.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or @p torque is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_torque(const struct device * dev, float torque);
 
@@ -334,6 +350,7 @@ int odrive_set_torque(const struct device * dev, float torque);
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or @p mode is not one of
  *         @ref odrive_input_mode.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  */
 int odrive_set_input_mode(const struct device * dev, enum odrive_input_mode mode);
 
@@ -349,6 +366,7 @@ int odrive_set_input_mode(const struct device * dev, enum odrive_input_mode mode
  * @param current_limit Current limit in A.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or a value is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno The frame could not be queued.
  */
 int odrive_set_limits(const struct device * dev, float velocity_limit, float current_limit);
@@ -369,6 +387,7 @@ int odrive_set_limits(const struct device * dev, float velocity_limit, float cur
  * @param decel_limit Deceleration limit in rev/s^2.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or a value is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno A frame could not be queued.
  */
 int odrive_set_traj_limits(
@@ -390,6 +409,7 @@ int odrive_set_traj_limits(
  * @param vel_integrator_gain Velocity loop integrator gain, in Nm/rev.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or a value is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno A frame could not be queued.
  */
 int odrive_set_gains(
@@ -402,6 +422,7 @@ int odrive_set_gains(
  * @param position Position in rev to assign to where the axis is now.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis, or @p position is not finite.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno The frame could not be queued.
  */
 int odrive_set_absolute_position(const struct device * dev, float position);
@@ -417,6 +438,7 @@ int odrive_set_absolute_position(const struct device * dev, float position);
  * @param dev ODrive axis device instance.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno The frame could not be queued.
  */
 int odrive_clear_errors(const struct device * dev);
@@ -436,6 +458,7 @@ int odrive_clear_errors(const struct device * dev);
  * @param dev ODrive axis device instance.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval negative_errno The frame could not be queued.
  */
 int odrive_estop(const struct device * dev);
@@ -452,10 +475,54 @@ int odrive_estop(const struct device * dev);
  * @param state State to request.
  * @retval 0 Success.
  * @retval -EINVAL @p dev is not an ODrive axis.
+ * @retval -ENODEV @p dev is a run-time slot not yet assigned.
  * @retval -EBUSY The driver is arming or has armed this axis.
  * @retval negative_errno The frame could not be queued.
  */
 int odrive_request_axis_state(const struct device * dev, enum odrive_axis_state state);
+
+/**
+ * @brief One of the bus's axes whose node ID is set at run time.
+ *
+ * Each bus has ``CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS`` of them besides its
+ * devicetree child nodes. A slot is a motor-class device that sends and
+ * receives nothing until @ref odrive_slot_assign gives it a node ID. Before
+ * that, @ref motor_get_feedback and @ref odrive_get_feedback return
+ * @c -ENODATA, @ref motor_get_info succeeds, and every other call of the
+ * motor class and of this header returns @c -ENODEV.
+ *
+ * @param bus ODrive bus device instance, the parent of the axis nodes.
+ * @param index Slot number, from 0.
+ * @return The slot's device, or NULL when @p bus is not an ODrive bus or
+ *         @p index is not below ``CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS``.
+ */
+const struct device * odrive_bus_slot(const struct device * bus, uint8_t index);
+
+/**
+ * @brief Give a run-time slot its ODrive, and start driving it.
+ *
+ * Once only: a slot keeps its node ID until the board restarts. From the
+ * return on, the slot behaves as a devicetree child with the same @c reg and
+ * @c has-motor-thermistor: it has a receive filter on every controller of the
+ * bus, and the command interval and the receive path handle it. May be
+ * called from any thread.
+ *
+ * @param slot A slot from @ref odrive_bus_slot.
+ * @param node_id The axis's CAN node ID, 0 to 62. 63 is the value an
+ *        unconfigured ODrive answers to and is refused.
+ * @param has_motor_thermistor As the @c has-motor-thermistor property: a motor
+ *        thermistor is wired and configured on this ODrive.
+ * @retval 0 Success.
+ * @retval -EINVAL @p slot is not a slot, or @p node_id is above 62.
+ * @retval -EALREADY The slot was assigned before.
+ * @retval -EADDRINUSE Another axis on the bus has @p node_id.
+ * @retval -ENOSPC The bus has no room left in its list. Not reached when
+ *         children and slots fit ``CONFIG_MOTOR_ODRIVE_MAX_AXES``, which the
+ *         build checks.
+ * @retval negative_errno A receive filter could not be added. The slot stays
+ *         unassigned.
+ */
+int odrive_slot_assign(const struct device * slot, uint8_t node_id, bool has_motor_thermistor);
 
 /** @} */
 

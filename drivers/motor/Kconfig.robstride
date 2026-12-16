@@ -5,7 +5,8 @@ config MOTOR_ROBSTRIDE
 	depends on DT_HAS_ROBSTRIDE_BUS_ENABLED
 	help
 	  Enable support for RobStride actuators on a classic CAN bus with
-	  29-bit identifiers. Targets are set through
+	  29-bit identifiers. The controllers can be shared with a driver
+	  that uses 11-bit identifiers only. Targets are set through
 	  include/drivers/motor/robstride.h; the generic motor class carries
 	  enable, disable and the feedback snapshot.
 
@@ -18,6 +19,21 @@ config MOTOR_ROBSTRIDE_MAX_MOTORS
 	help
 	  Size of the registration table of one bus node. Each entry is a
 	  pointer.
+
+config MOTOR_ROBSTRIDE_RUNTIME_SLOTS
+	int "Motors per RobStride bus whose CAN ID is set at run time"
+	default 0
+	range 0 32
+	help
+	  Motor devices each bus defines with no CAN ID, beside its
+	  devicetree child nodes. robstride_slot_assign() gives one its CAN
+	  ID and model once, after which the bus drives it like a child
+	  node. Until then it sends nothing and matches no received frame.
+	  For a deployment that reads the motors from parameters at
+	  start-up (doc/adr/0027-device-table-and-references.md).
+
+	  Children and slots together must fit MOTOR_ROBSTRIDE_MAX_MOTORS.
+	  Each slot costs one motor device's data, assigned or not.
 
 config MOTOR_ROBSTRIDE_TX_INTERVAL_MS
 	int "Command interval in milliseconds"
