@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-11-18
 ---
 
@@ -7,7 +7,13 @@ date: 2026-11-18
 
 ## Status
 
-Proposed
+Accepted（2026-12-21）
+
+未決の項目のうち、次の 3 つは [ADR 0027](0027-device-table-and-references.md) で決めた。
+
+- 機器表の形：機種ごとに固定長の配列の param を持つ Devices ブロック型にした（ADR 0027 の決定 1）。
+- RoboMaster の `max-current-ma`：devicetree に残した。MdMotor の `duty-full-scale-ma` は、モータの名前から決まるので無くした（ADR 0027 の決定 4）。
+- 再 DISCOVER でのドライバの解放：当てるのは起動して最初の確定だけにし、変えたらスレーブを再起動する（ADR 0027 の決定 8）。決定 5 の「解放できないブロック型は再起動で反映する」の形である。
 
 ## Context
 

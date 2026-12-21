@@ -74,13 +74,13 @@ devicetree の側にも決めることがある。
 
 7. **位置は積算した連続値で返す。** 線路上の位置は ±4π で折り返すので、ドライバが折り返しを解く。積算の責務をドライバに置くのは ADR 0002 と同じ判断であり、`drivers/motor/robomaster.c` がロータ角に対して既にしていることでもある。
 
-8. **devicetree は transport の親ノードとモータの子ノードの二段にする。** `drivers/motor/robomaster.c` と同じ形である。親が `cans` と `master-can-id` と `feedback-timeout-ms` を持ち、子が `reg`（モータの CAN ID）と `model` を持つ。`master-can-id` は ID の下位 8 bit に載るホスト側の識別子で、バス全体で 1 つなので親に置く。
+8. **devicetree は transport の親ノードとモータの子ノードの二段にする。** `drivers/motor/robomaster.c` と同じ形である。親が `cans` と `master-can-id` と `feedback-timeout-ms` を持ち、子が `reg`（モータの CAN ID）と `model` を持つ。`master-can-id` は ID の下位 8 bit に載るホスト側の識別子で、バス全体で 1 つなので親に置く。 fibril_can のノードのアプリでは、[ADR 0025](0025-runtime-device-connection.md) と [ADR 0027](0027-device-table-and-references.md) の決定 7 で、CAN ID と `model` を子ノードに書かず、RobstrideMotor の param からバスの実行時の枠に当てるようにした。
 
 9. **バスの binding は robomaster と共有しない。** `dts/bindings/motor/motor-controller.yaml` を一般化すると `bus:` の値が変わり、`dji,robomaster-motor` 側の `on-bus:` も合わせて直すことになる。RobStride のためだけに既存のドライバの binding へ手を入れる理由がないので、RobStride 用のバス binding を別に置く。
 
 10. **compatible の vendor prefix は `robstride` とする。** `dts/bindings/vendor-prefixes.txt` に 1 行足す。`dji,robomaster` が DJI のプレフィックスを使っているのと揃える。親が `robstride,bus`、子が `robstride,motor` になる。
 
-11. **モード別のゲインは devicetree に置かない。** 運転中に変える値であり、`robstride.h` の API から設定する。devicetree に置くのは機種、CAN ID、そのモータで超えてはならない上限のように、配線と機体が決まれば変わらない値に限る。
+11. **モード別のゲインは devicetree に置かない。** 運転中に変える値であり、`robstride.h` の API から設定する。devicetree に置くのは機種、CAN ID、そのモータで超えてはならない上限のように、配線と機体が決まれば変わらない値に限る。 devicetree に置くとした値のうち、機種と CAN ID と上限は、fibril_can のノードのアプリでは RobstrideMotor の param（`model`、`can_id`、`limits`）に移した（ADR 0027 の決定 7）。
 
 12. **回転方向と減速比は devicetree にも置かない。** どちらも制御層が counts を物理量に直すときのスケールに畳まれる。符号だけをドライバが先に当てると、そのスケールがドライバと制御層に分かれ、絶対零点を持つ積算位置がどちらの向きで数えられているのかを追いにくくなる。
 
