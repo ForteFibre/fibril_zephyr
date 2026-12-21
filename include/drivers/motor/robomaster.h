@@ -66,6 +66,33 @@ typedef void (*robomaster_rotor_callback_t)(
 int robomaster_motor_set_rotor_callback(
   const struct device * motor, robomaster_rotor_callback_t callback, void * user_data);
 
+/**
+ * @brief Motor controller (ESC) model, which decides the current codes.
+ *
+ * A C620 takes and reports +-16384 for +-20 A, a C610 +-10000 for +-10 A.
+ * The values are the index of the devicetree's `model` enum.
+ */
+enum robomaster_model {
+  ROBOMASTER_MODEL_C610 = 0,
+  ROBOMASTER_MODEL_C620 = 1,
+};
+
+/**
+ * @brief Replace the model the devicetree's `model` gave.
+ *
+ * For a deployment that learns which ESC is fitted at run time. The current
+ * command already requested is dropped to 0 when the model changes, since
+ * its code would mean another current under the new model. The devicetree's
+ * `max-current-ma` keeps capping the output under either model.
+ *
+ * @param motor A @c dji,robomaster-motor device.
+ * @param model The ESC on this ID.
+ * @retval 0 Success.
+ * @retval -EINVAL @p motor is not a RoboMaster motor, or @p model is not one
+ *         of the enum's values.
+ */
+int robomaster_motor_set_model(const struct device * motor, enum robomaster_model model);
+
 /** @} */
 
 #ifdef __cplusplus

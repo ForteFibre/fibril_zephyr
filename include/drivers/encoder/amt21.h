@@ -1,6 +1,7 @@
 #ifndef FIBRIL_ZEPHYR_INCLUDE_DRIVERS_ENCODER_AMT21_H_
 #define FIBRIL_ZEPHYR_INCLUDE_DRIVERS_ENCODER_AMT21_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -186,6 +187,40 @@ int amt21_bus_get_stats(const struct device * bus_dev, struct amt21_bus_stats * 
  * @retval -ENOTSUP ``CONFIG_ENCODER_AMT21_STATS`` is disabled.
  */
 int amt21_bus_clear_stats(const struct device * bus_dev);
+
+/**
+ * @brief One of the bus's encoders whose address is set at run time.
+ *
+ * Each bus has ``CONFIG_ENCODER_AMT21_RUNTIME_SLOTS`` of them besides its
+ * devicetree child nodes. A slot is an encoder-class device that reports no
+ * data (-ENODATA) until amt21_slot_assign() gives it an address.
+ *
+ * @param bus_dev AMT21 bus device instance.
+ * @param index Slot number, from 0.
+ * @return The slot's device, or NULL when @p bus_dev is not an AMT21 bus or
+ *         @p index is not below ``CONFIG_ENCODER_AMT21_RUNTIME_SLOTS``.
+ */
+const struct device * amt21_bus_slot(const struct device * bus_dev, uint8_t index);
+
+/**
+ * @brief Give a run-time slot its encoder, and start polling it.
+ *
+ * Once only: a slot keeps its address until the board restarts. The bus
+ * starts polling the slot on its next scan; the turns counter is not polled
+ * on every scan (no ``poll-turns``).
+ *
+ * @param dev A slot from amt21_bus_slot().
+ * @param node_addr The encoder's node address, a multiple of 4 up to 0xFC.
+ * @param resolution Single-turn resolution in bits, 12 or 14.
+ * @param multiturn Whether the encoder counts turns.
+ * @retval 0 Success.
+ * @retval -EINVAL @p dev is not a slot, or an argument is out of range.
+ * @retval -EALREADY The slot was assigned before.
+ * @retval -EADDRINUSE Another encoder on the bus has @p node_addr.
+ * @retval -ENOMEM The bus has no room left in its poll list.
+ */
+int amt21_slot_assign(
+  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn);
 
 /** @} */
 

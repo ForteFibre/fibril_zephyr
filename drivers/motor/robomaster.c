@@ -32,11 +32,6 @@ LOG_MODULE_REGISTER(motor_dji_robomaster, CONFIG_MOTOR_LOG_LEVEL);
 
 #define ROBOMASTER_RAD_S_PER_RPM (2.0F * 3.14159265358979F / 60.0F)
 
-enum robomaster_model {
-  ROBOMASTER_MODEL_C610 = 0,
-  ROBOMASTER_MODEL_C620 = 1,
-};
-
 struct robomaster_model_scale
 {
   /* Current code per A, the same for the command and the feedback. */
@@ -84,7 +79,9 @@ struct robomaster_motor_config
 {
   const struct device * transport;
   uint8_t motor_id;
-  enum robomaster_model model;
+  /* What the devicetree's `model` says; robomaster_motor_set_model()
+   * replaces it at run time. */
+  enum robomaster_model initial_model;
   /* INFINITY when the node sets no max-current-ma: the model's full range. */
   float max_current_a;
 };
@@ -92,6 +89,8 @@ struct robomaster_motor_config
 struct robomaster_motor_data
 {
   struct k_spinlock lock;
+  /* Under `lock`. */
+  enum robomaster_model model;
   bool enabled;
   bool has_last_orientation;
   uint8_t detected_can_bus;
@@ -255,8 +254,6 @@ static void robomaster_rx_callback(
   }
 
   struct robomaster_motor_data * motor = motor_dev->data;
-  const struct robomaster_motor_config * motor_config = motor_dev->config;
-  const struct robomaster_model_scale * scale = &robomaster_model_scales[motor_config->model];
   uint16_t orientation_raw = sys_get_be16(&frame->data[0]);
   int16_t velocity = (int16_t)sys_get_be16(&frame->data[2]);
   int16_t current = (int16_t)sys_get_be16(&frame->data[4]);
@@ -265,6 +262,7 @@ static void robomaster_rx_callback(
   const int64_t now_ms = k_uptime_get();
 
   k_spinlock_key_t key = k_spin_lock(&motor->lock);
+  const struct robomaster_model_scale * scale = &robomaster_model_scales[motor->model];
 
   if (motor->detected_can_bus != ROBOMASTER_CANBUS_UNKNOWN && motor->detected_can_bus != can_bus) {
     k_spin_unlock(&motor->lock, key);
@@ -416,8 +414,11 @@ static int robomaster_transport_register_motor(
     return -EALREADY;
   }
   struct robomaster_motor_data * motor_data = motor_dev->data;
+  const struct robomaster_motor_config * motor_config = motor_dev->config;
+
   memset(motor_data, 0, sizeof(struct robomaster_motor_data));
   motor_data->detected_can_bus = ROBOMASTER_CANBUS_UNKNOWN;
+  motor_data->model = motor_config->initial_model;
   transport->motors[motor_id - 1U] = motor_dev;
   k_spin_unlock(&transport->lock, key);
 
@@ -452,7 +453,6 @@ static int robomaster_motor_set_output(
   const struct device * dev, enum motor_output_mode mode, float value)
 {
   const struct robomaster_motor_config * config = dev->config;
-  const struct robomaster_model_scale * scale = &robomaster_model_scales[config->model];
   struct robomaster_motor_data * data = dev->data;
   k_spinlock_key_t key;
 
@@ -464,12 +464,15 @@ static int robomaster_motor_set_output(
     return -EINVAL;
   }
 
+  key = k_spin_lock(&data->lock);
+
+  /* Converted under the lock, so a model changed meanwhile cannot pair this
+   * scale with the other model's range. */
+  const struct robomaster_model_scale * scale = &robomaster_model_scales[data->model];
   const float limit =
     MIN(config->max_current_a * scale->codes_per_amp, (float)scale->full_scale_code);
-  const int16_t code = (int16_t)lroundf(CLAMP(value * scale->codes_per_amp, -limit, limit));
 
-  key = k_spin_lock(&data->lock);
-  data->requested_current = code;
+  data->requested_current = (int16_t)lroundf(CLAMP(value * scale->codes_per_amp, -limit, limit));
   k_spin_unlock(&data->lock, key);
 
   return 0;
@@ -514,6 +517,29 @@ static int robomaster_motor_get_info(const struct device * dev, struct motor_inf
   /* The accumulator is seeded with the rotor angle, so count 0 is the rotor's
    * zero in the turn it powered up in. */
   info->zero_counts = 0.0F;
+
+  return 0;
+}
+
+int robomaster_motor_set_model(const struct device * dev, enum robomaster_model model)
+{
+  if ((dev == NULL) || (dev->api != &robomaster_motor_api)) {
+    return -EINVAL;
+  }
+
+  if ((model != ROBOMASTER_MODEL_C610) && (model != ROBOMASTER_MODEL_C620)) {
+    return -EINVAL;
+  }
+
+  struct robomaster_motor_data * data = dev->data;
+  k_spinlock_key_t key = k_spin_lock(&data->lock);
+
+  /* A code requested under the old model would mean another current. */
+  if (data->model != model) {
+    data->requested_current = 0;
+  }
+  data->model = model;
+  k_spin_unlock(&data->lock, key);
 
   return 0;
 }
@@ -581,7 +607,7 @@ DT_INST_FOREACH_STATUS_OKAY(ROBOMASTER_TRANSPORT_DEFINE)
   static const struct robomaster_motor_config robomaster_motor_config_##inst = { \
     .transport = DEVICE_DT_GET(DT_INST_PARENT(inst)),                            \
     .motor_id = DT_INST_REG_ADDR(inst),                                          \
-    .model = ROBOMASTER_MODEL_INIT(inst),                                        \
+    .initial_model = ROBOMASTER_MODEL_INIT(inst),                                        \
     .max_current_a = ROBOMASTER_MAX_CURRENT_INIT(inst),                          \
   };                                                                             \
   DEVICE_DT_INST_DEFINE(                                                         \

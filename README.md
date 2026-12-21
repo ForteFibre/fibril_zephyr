@@ -78,10 +78,8 @@ west flash
 | `rc26-odom` | デプロイ | RC26 MainAir V01 | 接地エンコーダ 2 本（J11、J12）と R6093U（J25）を、自己位置推定の入力として出す（PCMainFW の後継）。`rc26-main`、`rc26-air`、`rc26-robstride` のどれにも重ねられる |
 | `miniv4-can` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）に直接つなぐ |
 | `miniv4-usb` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
-| `miniv4-md-qdec4` | デプロイ | RoboMaster Mini V4 | RoboMaster 4 台を基板の qdec で閉ループ制御する（CanMotorMbed の後継） |
-| `miniv4-md-rotor8` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台をそれぞれのロータ角で閉ループ制御する（CanMotorMbed の `ROBOMASTER_ENCODER`） |
-| `miniv4-md-amt4` | デプロイ | RoboMaster Mini V4 | RoboMaster 4 台を、RS485 の AMT21x（0x10、0x14、0x54、0x04）で閉ループ制御する |
-| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。どの `miniv4-md-*` にも重ねられる |
+| `miniv4-md` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台までを、ロータ角、基板の qdec、RS485 の AMT21x のどれかで閉ループ制御する（CanMotorMbed の後継）。組み合わせは起動時の param で決める |
+| `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。`miniv4-md` に重ねる |
 
 ボード持ち込みの動作確認には `app/` を使う。fibril_can を使わない。
 

@@ -9,9 +9,10 @@ config FIBRIL_CAN_NODE_MD_MOTOR
 	select ENCODER
 	select MOTOR_CONTROL
 	help
-	  Compiled whenever the devicetree pairs motors with encoders under a
-	  fibril,fcan-md-motor node, which is also what puts MdMotor instances
-	  into the schema.
+	  Compiled whenever the devicetree has a fibril,fcan-md-motor node,
+	  which is also what puts MdMotor instances into the schema. The motors
+	  and encoders come from the fibril,fcan-devices node, picked by
+	  parameters at start-up.
 
 	  The leaf drivers are not selected here: they are on by default once
 	  their own devicetree nodes exist, and this function works with any
@@ -23,10 +24,9 @@ config FIBRIL_CAN_NODE_MD_MOTOR_MAX
 	range 1 32
 	depends on FIBRIL_CAN_NODE_MD_MOTOR
 	help
-	  The schema's max_count for MdMotor: how many instances the generated
-	  code reserves state for. It is a ceiling, not a count, and never
-	  reaches the schema blob.
+	  The schema's max_count for MdMotor, and the number of instances the
+	  node announces: which of them are used is decided by their parameters
+	  when the master settles the connection.
 
 	  8 covers every RoboMaster a two-bus board can address, which is the
-	  most CanMotorMbed ever drove from one board. Lowering it below the
-	  devicetree's length fails the BUILD_ASSERT in md_motor.cpp.
+	  most CanMotorMbed ever drove from one board.

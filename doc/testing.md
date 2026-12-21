@@ -38,12 +38,9 @@ west twister -T apps --integration
 | `app.node.rc26_odrive` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-odrive` |
 | `app.node.rc26_main` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-main` |
 | `app.node.rc26_main_odom` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-main`、`rc26-odom` |
-| `app.node.miniv4_md_qdec4` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-qdec4` |
-| `app.node.miniv4_usb_md_qdec4` | `fibril_robomaster_miniv4` | `miniv4-usb`、`miniv4-md-qdec4` |
-| `app.node.miniv4_md_rotor8` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-rotor8` |
-| `app.node.miniv4_md_amt4` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-amt4` |
-| `app.node.miniv4_md_rotor8_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-rotor8`、`miniv4-adc` |
-| `app.node.miniv4_md_qdec4_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-qdec4`、`miniv4-adc` |
+| `app.node.miniv4_md` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md` |
+| `app.node.miniv4_usb_md` | `fibril_robomaster_miniv4` | `miniv4-usb`、`miniv4-md` |
+| `app.node.miniv4_md_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md`、`miniv4-adc` |
 
 ボードはシナリオごとに `platform_allow` で書く。
 twister は `common` のリストをシナリオのリストに連結するので、`common` にボードを並べると、別のボードの snippet でもビルドを試みてしまう。
@@ -102,6 +99,7 @@ AMT21x のテストは 3 通りに分かれている。
 | テスト名 | 構成 |
 | --- | --- |
 | `drivers.encoder.amt21` | 集計カウンタのみ（`CONFIG_ENCODER_AMT21_STATS=n`） |
+| `drivers.encoder.amt21.runtime_slots` | 実行時にアドレスを当てる枠を 2 つ持つ（`CONFIG_ENCODER_AMT21_RUNTIME_SLOTS=2`） |
 | `drivers.encoder.amt21.stats` | 原因別カウンタとエラーログを有効 |
 | `drivers.encoder.amt21.shell` | 上記に加えてシェルコマンドを有効 |
 

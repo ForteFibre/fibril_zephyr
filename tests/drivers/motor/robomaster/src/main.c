@@ -18,6 +18,7 @@
 #include <zephyr/ztest.h>
 
 #include <drivers/motor.h>
+#include <drivers/motor/robomaster.h>
 
 #define TEST_CAN_COUNT 2
 #define TEST_CAN0_NODE DT_NODELABEL(test_can0)
@@ -311,6 +312,50 @@ ZTEST(robomaster_motor, test_set_output_clamps_to_max_current_ma_in_the_models_c
 
 	expect_be16_slot(&captured_tx[0].group0_frame, 0, 9830);
 	expect_be16_slot(&captured_tx[1].group1_frame, 0, -8000);
+}
+
+ZTEST(robomaster_motor, test_set_model_switches_the_codes_and_keeps_max_current_ma)
+{
+	inject_feedback(test_can_devs[0], 0x201, 10, 0, 0, 20);
+	zassert_ok(motor_enable(motor0));
+	zassert_ok(robomaster_motor_set_model(motor0, ROBOMASTER_MODEL_C610));
+
+	/* 5 A on a C610 is 5000 codes; 100 A stops at the C610's full scale,
+	 * below the 12000 mA max-current-ma. */
+	zassert_ok(motor_set_output(motor0, MOTOR_OUTPUT_MODE_CURRENT, 5.0F));
+	wait_for_tx_flush();
+	expect_be16_slot(&captured_tx[0].group0_frame, 0, 5000);
+
+	zassert_ok(motor_set_output(motor0, MOTOR_OUTPUT_MODE_CURRENT, 100.0F));
+	wait_for_tx_flush();
+	expect_be16_slot(&captured_tx[0].group0_frame, 0, 10000);
+
+	struct motor_feedback feedback;
+
+	inject_feedback(test_can_devs[0], 0x201, 10, 0, 500, 0);
+	zassert_ok(motor_get_feedback(motor0, &feedback));
+	zassert_within(feedback.current, 500.0F / C610_CODES_PER_A, 1e-6F, "wrong C610 current");
+
+	zassert_ok(robomaster_motor_set_model(motor0, ROBOMASTER_MODEL_C620));
+}
+
+ZTEST(robomaster_motor, test_set_model_drops_the_current_requested_under_the_old_model)
+{
+	inject_feedback(test_can_devs[0], 0x201, 10, 0, 0, 20);
+	zassert_ok(motor_enable(motor0));
+	zassert_ok(motor_set_output(motor0, MOTOR_OUTPUT_MODE_CURRENT, 5.0F));
+	zassert_ok(robomaster_motor_set_model(motor0, ROBOMASTER_MODEL_C610));
+	wait_for_tx_flush();
+
+	expect_be16_slot(&captured_tx[0].group0_frame, 0, 0);
+
+	zassert_ok(robomaster_motor_set_model(motor0, ROBOMASTER_MODEL_C620));
+}
+
+ZTEST(robomaster_motor, test_set_model_rejects_another_device_and_an_unknown_model)
+{
+	zassert_equal(robomaster_motor_set_model(test_can_devs[0], ROBOMASTER_MODEL_C610), -EINVAL);
+	zassert_equal(robomaster_motor_set_model(motor0, (enum robomaster_model)7), -EINVAL);
 }
 
 ZTEST(robomaster_motor, test_get_info_reports_current_mode_and_rotor_counts)

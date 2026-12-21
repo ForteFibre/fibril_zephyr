@@ -66,8 +66,10 @@ types:
       # A trip holds until reset_safety or until this is set to 0 and back.
       stall/timeout_ms: { type: u32, default: 0 }
 
-      # The AdcPort this motor's calibration watches. 255 means the port with
-      # this motor's own index, CanMotorMbed's default mapping.
+      # The AdcPort this motor's calibration watches. 255 means the motor's
+      # own port, CanMotorMbed's default mapping: ESC ID - 1 for a RoboMaster
+      # (port N - 1 is the torque of ESC ID N in miniv4-adc), the instance
+      # index otherwise.
       adc/port: { type: u8, default: 255 }
 
       # feedback.current is the motor's current in A, times the sign of
@@ -92,6 +94,26 @@ types:
       # and can_md_controller's adc.direction), 2 either. Appended last so the
       # bits of the parameters above keep their place.
       adc/direction: { type: u8, default: 0 }
+
+      # The connection (doc/adr/0027): which motor and which encoder this
+      # instance uses, as a kind and the device's own ID. Read once, when the
+      # master settles the connection (CONFIGURE); a later PARAM_SET that
+      # changes them is refused, and new values take a restart.
+      #
+      # motor/kind: 1 RoboMaster (motor/id is the ESC's ID, 1..8, whose motor
+      # the Devices table names). 255 not connected, which leaves the instance
+      # disabled.
+      motor/kind: { type: u8, default: 255 }
+      motor/id: { type: u8, default: 255 }
+      # encoder/kind: 1 a RoboMaster's rotor angle (encoder/id is the ESC's
+      # ID), 2 a quadrature input (the port, 0 for ENC0), 3 an AMT21 (its
+      # node address, as in 0x54). 255 not connected: the instance takes
+      # DUTY only.
+      encoder/kind: { type: u8, default: 255 }
+      encoder/id: { type: u8, default: 255 }
+      # Flips the encoder alone, for one whose counts run against the motor's
+      # positive current. `invert` flips the whole loop instead.
+      encoder/invert: { type: bool, default: false }
 
     topics:
       # DUTY, VELOCITY and POSITION. TORQUE and TRAJECTORY are ignored with a

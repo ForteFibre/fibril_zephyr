@@ -10,6 +10,16 @@ Same Sky（旧 CUI Devices）の AMT21 シリーズを、半二重 RS485 バス�
 1 つのバスノードが UART を占有し、配下のエンコーダ子ノードを順番にポーリングする。
 エンコーダはそれぞれ独立した device として現れる。
 
+`CONFIG_ENCODER_AMT21_RUNTIME_SLOTS` を 1 以上にすると、バスごとにその数の「実行時の枠」の device が加わる。
+枠は、アドレスの無いエンコーダの device である。
+`amt21_bus_slot()` で枠を取り、`amt21_slot_assign()` でアドレス、分解能、多回転の有無を一度だけ当てる。
+当てるまではポーリングせず、`encoder_get_feedback()` は `-ENODATA` を返す。
+当てた後は、子ノードと同じに扱う。
+当て直しはできず、基板を再起動するまで同じアドレスを読む。
+アドレスが 4 の倍数でない、分解能が 12 と 14 以外、すでにバスにあるアドレスのときは断る。
+子ノードと枠の合計は `CONFIG_ENCODER_AMT21_MAX_ENCODERS` 以下にする。
+起動時の param からエンコーダを決める構成（[ADR 0027](../adr/0027-device-table-and-references.md)）のための仕組みで、`poll-turns` は付かない。
+
 読み出しはキャッシュ済みのスナップショットから返し、バスの完了を待たない。
 制御ループから呼んでもブロックしない。
 
@@ -192,6 +202,8 @@ amt21 bus-stats <bus>
 amt21 zero <dev>
 amt21 reset <dev>
 ```
+
+`<dev>` には、devicetree の子ノードのほか、実行時に当てた枠の名前（`amt21_0_slot0` など）も渡せる。
 
 応答が落ちる原因を突き止めるには `amt21 errlog` が最短である。
 実際に届いたバイト列が残るからである。
