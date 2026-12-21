@@ -94,7 +94,14 @@ manifest:
       # critical section mandatory (fcan_zephyr_can_hal_init(h, dev), used by
       # lib/fcan_transport and the samples), and the bridge brings up only
       # slaves of protocol_version 3 or later: update the ROS packages with it.
-      revision: v0.5.0
+      #
+      # v0.5.1 fixes three runtime and master faults that a node built on
+      # v0.5.0 runs into: a slave that went silent 35.8 min after boot until
+      # 71.6 min (fibril_can#136), an M->S frame that carried more than one
+      # topic and delivered a topic the master had not sent as a new command
+      # (#135), and a master that sent more FRAME_DEFINEs than the slave could
+      # answer (#147).
+      revision: v0.5.1
       url: https://github.com/ForteFibre/fibril_can.git
       path: modules/lib/fibril_can
     - name: fibril_common
