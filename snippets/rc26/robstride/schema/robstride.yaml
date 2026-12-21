@@ -18,7 +18,11 @@ options:
   allocation: static
 
 limits:
-  max_frames: 16
+  # The bridge's default plan needs 26 frames at the codegen's max-count
+  # basis (eight actuators): from fibril_can v0.5.1 every M->S topic of every
+  # instance has a frame of its own (fibril_can#135), 16 of them here. 32
+  # leaves room for a machine that splits topics by period.
+  max_frames: 32
   max_copy_entries: 128
   # A RobstrideMotor service fits a single frame, so nothing needs the
   # reassembly buffer.
