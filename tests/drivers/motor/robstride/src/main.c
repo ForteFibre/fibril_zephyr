@@ -93,7 +93,7 @@ static const struct device * const low_master_can = DEVICE_DT_GET(DT_NODELABEL(t
  * otherwise look at. */
 static atomic_t other_can_sent;
 
-#define CAPTURE_MAX 64
+#define CAPTURE_MAX 256
 
 static struct can_frame captured[CAPTURE_MAX];
 static size_t captured_count;
@@ -672,7 +672,7 @@ ZTEST(robstride_motor, test_handshake_reads_back_the_limits_then_sets_the_target
       find_param_frame(TEST_MOTOR0_ID, TYPE_GET_PARAM, PARAM_LIMIT_CUR, 0);
 
     zassert_not_null(read_cur, "the current limit was never read back");
-    zassert_true(limit_torque < read_cur, "a read must not share an interval with its write");
+    zassert_true(limit_cur < read_cur, "a read must not share an interval with its write");
     zassert_true(read_cur < ref, "the limits must be confirmed before going on");
   }
 }
