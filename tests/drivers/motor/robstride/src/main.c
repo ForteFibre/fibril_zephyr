@@ -25,6 +25,8 @@
 #define TEST_MOTOR1_ID 0x01U
 #define TEST_MOTOR2_ID 0x02U
 #define TEST_MOTOR4_ID 0x04U
+/* What the run-time slot tests give a slot, clear of every child's reg. */
+#define TEST_SLOT_ID 0x20U
 
 #define TYPE_GET_ID 0x00U
 #define TYPE_OP_CONTROL 0x01U
@@ -57,8 +59,10 @@
 #define POSITION_MAX 12.56637F
 
 /* Long enough for the driver to work through every handshake step, with each
- * batch of writes read back, but shorter than the running timeout. */
-#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 16)
+ * batch of writes read back, but shorter than the running timeout. A batch is
+ * at most CONFIG_MOTOR_ROBSTRIDE_TX_QUEUE_FRAMES frames, and native_sim's
+ * 10 ms tick runs a 5 ms interval every 10 ms. */
+#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 32)
 BUILD_ASSERT(HANDSHAKE_MS < CONFIG_MOTOR_ROBSTRIDE_RUNNING_TIMEOUT_MS);
 
 /* Lower priority than the test thread, so answering the reader below does not
@@ -72,6 +76,22 @@ static const struct device * const motor1 = DEVICE_DT_GET(DT_NODELABEL(motor1));
 static const struct device * const motor2 = DEVICE_DT_GET(DT_NODELABEL(motor2));
 static const struct device * const motor3 = DEVICE_DT_GET(DT_NODELABEL(motor3));
 static const struct device * const motor4 = DEVICE_DT_GET(DT_NODELABEL(motor4));
+static const struct device * const robstride_bus = DEVICE_DT_GET(DT_NODELABEL(robstride_test));
+
+/* slots.overlay adds a second bus whose master-can-id can collide with a motor
+ * CAN ID, on a controller that another driver has already started. */
+#define HAS_LOW_MASTER_BUS DT_NODE_EXISTS(DT_NODELABEL(robstride_low_master))
+
+#if HAS_LOW_MASTER_BUS
+#define TEST_LOW_MASTER_ID DT_PROP(DT_NODELABEL(robstride_low_master), master_can_id)
+static const struct device * const low_master_bus =
+  DEVICE_DT_GET(DT_NODELABEL(robstride_low_master));
+static const struct device * const low_master_can = DEVICE_DT_GET(DT_NODELABEL(test_can1));
+#endif
+
+/* Frames sent on any controller but test_can, which the tests below do not
+ * otherwise look at. */
+static atomic_t other_can_sent;
 
 #define CAPTURE_MAX 64
 
@@ -79,11 +99,20 @@ static struct can_frame captured[CAPTURE_MAX];
 static size_t captured_count;
 static can_rx_callback_t rx_callback;
 static void * rx_user_data;
-static struct can_filter rx_filter;
+static struct can_filter rx_filters[2];
+static size_t rx_filter_count;
 
 /* Makes can_send() refuse the way a controller with a full transmit queue
  * does, for the tests that check what the driver does with the refusal. */
 static atomic_t send_fails;
+
+/* Gives the fake controller a transmit queue of this many frames that empties
+ * only when the millisecond turns, the way an STM32 FDCAN with its three
+ * buffers refuses a burst queued faster than the bus takes it. 0 is no queue. */
+static atomic_t tx_queue_frames;
+static atomic_t tx_queue_refused;
+static int64_t tx_queue_ms;
+static size_t tx_queue_used;
 
 /* Makes can_send() accept the frame and then report that it never reached the
  * wire, the way a controller on a bus that nobody acknowledges does. */
@@ -134,6 +163,7 @@ static struct sim_motor sims[] = {
   {.id = TEST_MOTOR0_ID},
   {.id = TEST_MOTOR1_ID},
   {.id = TEST_MOTOR2_ID},
+  {.id = TEST_SLOT_ID},
 };
 
 /* Answers no read. */
@@ -161,16 +191,21 @@ static int test_fake_can_add_rx_filter(
   const struct device * dev, can_rx_callback_t callback, void * user_data,
   const struct can_filter * filter)
 {
-  ARG_UNUSED(dev);
+  if (dev != test_can) {
+    return 1;
+  }
 
   rx_callback = callback;
   rx_user_data = user_data;
-  rx_filter = *filter;
+  if (rx_filter_count < ARRAY_SIZE(rx_filters)) {
+    rx_filters[rx_filter_count++] = *filter;
+  }
 
   return 1;
 }
 
 static void inject(uint8_t type, uint8_t aux_high, uint8_t motor_id, const uint8_t data[8]);
+static void inject_get_id_reply(uint8_t motor_id);
 static void inject_feedback_in_state(
   uint8_t motor_id, enum robstride_run_state run_state, uint16_t position, uint16_t velocity,
   uint16_t torque, int16_t temperature);
@@ -246,8 +281,34 @@ static int test_fake_can_send(
 {
   ARG_UNUSED(timeout);
 
+  if (dev != test_can) {
+    atomic_inc(&other_can_sent);
+
+    if (callback != NULL) {
+      callback(dev, 0, user_data);
+    }
+
+    return 0;
+  }
+
   if (atomic_get(&send_fails) != 0) {
     return -EAGAIN;
+  }
+
+  if (atomic_get(&tx_queue_frames) != 0) {
+    const int64_t now = k_uptime_get();
+
+    if (now != tx_queue_ms) {
+      tx_queue_ms = now;
+      tx_queue_used = 0;
+    }
+
+    if (tx_queue_used >= (size_t)atomic_get(&tx_queue_frames)) {
+      atomic_inc(&tx_queue_refused);
+      return -EAGAIN;
+    }
+
+    tx_queue_used++;
   }
 
   if (captured_count < CAPTURE_MAX) {
@@ -287,7 +348,15 @@ static int test_fake_can_send(
 
 static int test_fake_can_start(const struct device * dev)
 {
+#if HAS_LOW_MASTER_BUS
+  /* What can_start() reports for a controller another driver started. */
+  if (dev == low_master_can) {
+    return -EALREADY;
+  }
+#else
   ARG_UNUSED(dev);
+#endif
+
   return 0;
 }
 
@@ -396,6 +465,22 @@ static void inject(uint8_t type, uint8_t aux_high, uint8_t motor_id, const uint8
   rx_callback(test_can, &frame, rx_user_data);
 }
 
+/* A RobStride answers a get-ID with 0xFE in the low byte, not the master's
+ * identifier, and its 64-bit MCU id as data (seen on an RS00, 2026-10-30:
+ * 000003FE for id 3). */
+static void inject_get_id_reply(uint8_t motor_id)
+{
+  struct can_frame frame = {
+    .id = ((uint32_t)TYPE_GET_ID << 24) | ((uint32_t)motor_id << 8) | 0xFEU,
+    .dlc = can_bytes_to_dlc(8U),
+    .flags = CAN_FRAME_IDE,
+    .data = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88},
+  };
+
+  zassert_not_null(rx_callback, "driver never registered an RX filter");
+  rx_callback(test_can, &frame, rx_user_data);
+}
+
 /* Bits 23..22 of the identifier carry the run state, bits 21..16 the error. */
 #define RUN_STATE_RUNNING (ROBSTRIDE_RUN_STATE_RUNNING << 6)
 
@@ -442,6 +527,8 @@ static void before_each(void * fixture)
   fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
 
   atomic_set(&send_fails, 0);
+  atomic_set(&tx_queue_frames, 0);
+  atomic_set(&tx_queue_refused, 0);
   atomic_set(&send_completes_with_error, 0);
   atomic_set(&send_swallows_completion, 0);
   atomic_set(&send_defers_completion, 0);
@@ -452,6 +539,10 @@ static void before_each(void * fixture)
   (void)motor_disable(motor0);
   (void)motor_disable(motor1);
   (void)motor_disable(motor2);
+#if CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS >= 3
+  /* Refused with -ENODEV until the slot test has assigned it. */
+  (void)motor_disable(robstride_bus_slot(robstride_bus, 1));
+#endif
   k_msleep(CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 2);
   clear_captures();
 }
@@ -460,9 +551,30 @@ ZTEST_SUITE(robstride_motor, NULL, NULL, before_each, NULL, NULL);
 
 ZTEST(robstride_motor, test_rx_filter_matches_extended_frames_addressed_to_the_master)
 {
-  zassert_true((rx_filter.flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
-  zassert_equal(rx_filter.mask, 0xFFU, "filter must key on the host byte only");
-  zassert_equal(rx_filter.id, TEST_MASTER_ID, "filter must key on the configured master ID");
+  zassert_true(rx_filter_count >= 2U, "one filter for the master, one for get-ID replies");
+  zassert_true((rx_filters[0].flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
+  zassert_equal(rx_filters[0].mask, 0xFFU, "filter must key on the host byte only");
+  zassert_equal(rx_filters[0].id, TEST_MASTER_ID, "filter must key on the configured master ID");
+}
+
+ZTEST(robstride_motor, test_rx_filter_passes_get_id_replies_addressed_to_0xfe)
+{
+  const uint32_t reply = ((uint32_t)TYPE_GET_ID << 24) | ((uint32_t)TEST_MOTOR4_ID << 8) | 0xFEU;
+  const uint32_t probe = ((uint32_t)TYPE_GET_ID << 24) | (TEST_MASTER_ID << 8) | TEST_MOTOR4_ID;
+
+  zassert_true((rx_filters[1].flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
+  zassert_equal(reply & rx_filters[1].mask, rx_filters[1].id, "a get-ID reply must pass");
+  zassert_not_equal(probe & rx_filters[1].mask, rx_filters[1].id, "our own probe must not pass");
+}
+
+ZTEST(robstride_motor, test_a_get_id_frame_with_the_master_byte_is_not_a_reply)
+{
+  struct motor_feedback feedback;
+  uint8_t data[8] = {0};
+
+  inject(TYPE_GET_ID, 0U, TEST_MOTOR4_ID, data);
+  (void)motor_get_feedback(motor4, &feedback);
+  zassert_false(feedback.online, "a get-ID reply carries 0xFE, not the master's id");
 }
 
 ZTEST(robstride_motor, test_set_output_takes_current_in_a_and_velocity_in_rad_s)
@@ -570,6 +682,20 @@ ZTEST(robstride_motor, test_handshake_reads_back_the_limits_then_sets_the_target
  * a mode has values of its own is state that outlives a test, so splitting
  * them would make them depend on the execution order.
  */
+ZTEST(robstride_motor, test_two_motors_on_one_controller_both_finish_the_handshake_without_overfilling_its_queue)
+{
+  /* The STM32 FDCAN's three transmit buffers. */
+  atomic_set(&tx_queue_frames, 3);
+
+  zassert_ok(motor_enable(motor0));
+  zassert_ok(motor_enable(motor1));
+  k_msleep(HANDSHAKE_MS * 2);
+
+  zassert_not_null(find_frame(TEST_MOTOR0_ID, TYPE_ENABLE, 0), "the first motor was never enabled");
+  zassert_not_null(find_frame(TEST_MOTOR1_ID, TYPE_ENABLE, 0), "the second motor was never enabled");
+  zassert_equal(atomic_get(&tx_queue_refused), 0, "the driver queued more than the controller holds");
+}
+
 ZTEST(robstride_motor, test_mode_params_are_written_only_once_the_application_sets_them_and_again_after_a_fault)
 {
   zassert_ok(robstride_set_current(motor0, 1.0F));
@@ -735,9 +861,8 @@ ZTEST(robstride_motor, test_feedback_is_unavailable_until_the_motor_answers)
 ZTEST(robstride_motor, test_a_motor_that_only_answered_a_probe_publishes_no_measurement)
 {
   struct motor_feedback feedback;
-  uint8_t data[8] = {0};
 
-  inject(TYPE_GET_ID, 0U, TEST_MOTOR4_ID, data);
+  inject_get_id_reply(TEST_MOTOR4_ID);
 
   zassert_equal(
     motor_get_feedback(motor4, &feedback), -EAGAIN,
@@ -750,13 +875,12 @@ ZTEST(robstride_motor, test_a_motor_that_only_answered_a_probe_publishes_no_meas
 ZTEST(robstride_motor, test_a_probe_reply_does_not_make_an_old_measurement_look_fresh)
 {
   struct motor_feedback feedback;
-  uint8_t data[8] = {0};
 
   inject_feedback(TEST_MOTOR0_ID, 1000U, 0U, 0U, 0);
   zassert_ok(motor_get_feedback(motor0, &feedback));
 
   k_msleep(60);
-  inject(TYPE_GET_ID, 0U, TEST_MOTOR0_ID, data);
+  inject_get_id_reply(TEST_MOTOR0_ID);
 
   zassert_equal(
     motor_get_feedback(motor0, &feedback), -EAGAIN,
@@ -1648,3 +1772,171 @@ ZTEST(robstride_motor, test_one_reply_answers_both_an_api_read_and_the_readback)
     find_set_param(TEST_MOTOR0_ID, PARAM_LIMIT_CUR),
     "the same reply must confirm the run mode and let the handshake go on");
 }
+
+ZTEST(robstride_motor, test_a_bus_has_exactly_the_configured_number_of_slots)
+{
+  for (uint8_t i = 0; i < CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS; ++i) {
+    zassert_not_null(robstride_bus_slot(robstride_bus, i), "slot %u missing", i);
+  }
+
+  zassert_is_null(robstride_bus_slot(robstride_bus, CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS));
+  zassert_is_null(robstride_bus_slot(motor0, 0), "a motor is not a bus");
+  zassert_is_null(robstride_bus_slot(test_can, 0), "a controller is not a bus");
+  zassert_is_null(robstride_bus_slot(NULL, 0));
+}
+
+ZTEST(robstride_motor, test_slot_assign_rejects_a_device_that_is_not_a_slot)
+{
+  zassert_equal(robstride_slot_assign(motor0, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(test_can, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(NULL, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+}
+
+#if CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS >= 3
+
+/*
+ * Slot 0 of the test bus is never assigned, slot 1 is assigned once by the
+ * handshake test below and slot 2 only ever collides with it, so the tests do
+ * not depend on the order they run in.
+ */
+
+static bool any_frame_to(uint8_t target)
+{
+  for (size_t i = 0; i < MIN(captured_count, (size_t)CAPTURE_MAX); ++i) {
+    if (frame_target(&captured[i]) == target) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+ZTEST(robstride_motor, test_an_unassigned_slot_sends_nothing_and_refuses_the_motor_calls)
+{
+  const struct device * slot = robstride_bus_slot(robstride_bus, 0);
+  const struct robstride_mode_params params = {.current_kp = 0.1F};
+  const struct robstride_motion_target target = {0};
+  struct robstride_limits limits = {.current = 1.0F, .velocity = 1.0F, .torque = 1.0F};
+  struct robstride_feedback si;
+  struct motor_feedback fb;
+  struct motor_info info;
+  float value;
+
+  zassert_true(device_is_ready(slot));
+  zassert_equal(motor_enable(slot), -ENODEV);
+  zassert_equal(motor_disable(slot), -ENODEV);
+  zassert_equal(motor_set_output(slot, MOTOR_OUTPUT_MODE_CURRENT, 1.0F), -ENODEV);
+  zassert_ok(motor_get_info(slot, &info), "the class description does not need a motor");
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV);
+  zassert_equal(robstride_set_position(slot, 1.0F), -ENODEV);
+  zassert_equal(robstride_set_motion_target(slot, &target), -ENODEV);
+  zassert_equal(robstride_set_limits(slot, &limits), -ENODEV);
+  zassert_equal(robstride_get_limits(slot, &limits), -ENODEV);
+  zassert_equal(robstride_set_mode_params(slot, ROBSTRIDE_MODE_CURRENT, &params), -ENODEV);
+  zassert_equal(robstride_set_zero(slot), -ENODEV);
+  zassert_equal(robstride_save_parameters(slot), -ENODEV);
+  zassert_equal(robstride_clear_faults(slot), -ENODEV);
+  zassert_equal(robstride_set_parameter(slot, PARAM_LIMIT_CUR, 1.0F), -ENODEV);
+  zassert_equal(robstride_get_parameter(slot, PARAM_LIMIT_CUR, &value), -ENODEV);
+
+  /* An unassigned slot's ID field is 0, so a frame from motor 0 must not
+   * reach it. */
+  inject_feedback(0U, 1000U, 32767U, 32767U, 250);
+
+  zassert_equal(motor_get_feedback(slot, &fb), -ENODATA);
+  zassert_false(fb.online);
+  zassert_equal(robstride_get_feedback(slot, &si), -ENODATA);
+  zassert_false(si.online);
+
+  /* Two probe periods: a slot that were on the motor list would be probed. */
+  k_msleep(1100);
+
+  zassert_false(any_frame_to(0U), "an unassigned slot must send nothing");
+}
+
+ZTEST(robstride_motor, test_an_assigned_slot_completes_the_handshake_and_is_commanded_like_a_child)
+{
+  const struct device * slot = robstride_bus_slot(robstride_bus, 1);
+  const struct device * other = robstride_bus_slot(robstride_bus, 2);
+  struct robstride_feedback si;
+  struct robstride_limits limits;
+
+  zassert_equal(
+    robstride_slot_assign(slot, 0U, ROBSTRIDE_MODEL_RS00), -EINVAL, "CAN IDs start at 1");
+  zassert_equal(robstride_slot_assign(slot, 128U, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_slot_assign(slot, TEST_SLOT_ID, (enum robstride_model)2), -EINVAL);
+  zassert_equal(
+    robstride_slot_assign(slot, TEST_MOTOR1_ID, ROBSTRIDE_MODEL_RS00), -EADDRINUSE,
+    "a child already has this CAN ID");
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV, "a refused assignment assigns nothing");
+
+  zassert_ok(robstride_slot_assign(slot, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS05));
+  zassert_equal(
+    robstride_slot_assign(slot, TEST_SLOT_ID + 1U, ROBSTRIDE_MODEL_RS00), -EALREADY);
+  zassert_equal(
+    robstride_slot_assign(other, TEST_SLOT_ID, ROBSTRIDE_MODEL_RS00), -EADDRINUSE,
+    "another slot already has this CAN ID");
+
+  zassert_ok(robstride_get_limits(slot, &limits));
+  zassert_within(limits.current, 11.0F, 0.001F, "an assigned slot takes the model's limits");
+  zassert_within(limits.velocity, RS05_VELOCITY_MAX, 0.001F);
+  zassert_within(limits.torque, 5.5F, 0.001F);
+
+  clear_captures();
+  zassert_ok(robstride_set_current(slot, 1.0F));
+  enable_and_settle(slot);
+
+  const struct can_frame * run_mode = find_set_param(TEST_SLOT_ID, PARAM_RUN_MODE);
+  const struct can_frame * limit_cur = find_set_param(TEST_SLOT_ID, PARAM_LIMIT_CUR);
+  const struct can_frame * limit_spd = find_set_param(TEST_SLOT_ID, PARAM_LIMIT_SPD);
+
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_STOP, 0), "no stop frame");
+  zassert_not_null(run_mode, "no run mode write");
+  zassert_equal(sys_get_le32(&run_mode->data[4]), 3U, "current is run mode 3");
+  zassert_not_null(limit_cur, "no current limit");
+  zassert_within(frame_param_float(limit_cur), 11.0F, 0.001F);
+  zassert_not_null(limit_spd, "no velocity limit");
+  zassert_within(frame_param_float(limit_spd), RS05_VELOCITY_MAX, 0.001F);
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_ENABLE, 0), "no enable frame");
+  zassert_true(
+    count_set_param(TEST_SLOT_ID, PARAM_IQ_REF) >= 2U,
+    "the target goes before the enable and then as the command on every interval");
+
+  /* The simulated motor answers only the enable, which the wait above has
+   * left older than the feedback timeout. */
+  inject_feedback_in_state(TEST_SLOT_ID, ROBSTRIDE_RUN_STATE_RUNNING, 32767U, 32767U, 32767U, 250);
+  zassert_ok(robstride_get_feedback(slot, &si), "the slot must take its motor's feedback");
+  zassert_true(si.online);
+  zassert_true(si.configured);
+
+  zassert_ok(motor_disable(slot));
+  zassert_not_null(find_frame(TEST_SLOT_ID, TYPE_STOP, 1), "no stop frame on disable");
+}
+
+#endif
+
+#if HAS_LOW_MASTER_BUS
+
+ZTEST(robstride_motor, test_slot_assign_rejects_the_bus_master_can_id)
+{
+  const struct device * slot = robstride_bus_slot(low_master_bus, 0);
+
+  zassert_equal(robstride_slot_assign(slot, TEST_LOW_MASTER_ID, ROBSTRIDE_MODEL_RS00), -EINVAL);
+  zassert_equal(robstride_set_current(slot, 1.0F), -ENODEV, "a refused assignment assigns nothing");
+}
+
+ZTEST(robstride_motor, test_a_controller_another_driver_started_carries_the_bus)
+{
+  const struct device * slot = robstride_bus_slot(low_master_bus, 1);
+
+  zassert_ok(robstride_slot_assign(slot, TEST_LOW_MASTER_ID + 1U, ROBSTRIDE_MODEL_RS00));
+
+  atomic_set(&other_can_sent, 0);
+  /* Longer than the presence probe period. */
+  k_msleep(600);
+
+  zassert_true(
+    atomic_get(&other_can_sent) > 0, "can_start() answering -EALREADY must leave the bus started");
+}
+
+#endif

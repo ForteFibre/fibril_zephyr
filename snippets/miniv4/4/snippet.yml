@@ -1,0 +1,16 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# The miniv4-4 build of the Mini V4: reads the node id from its three-way DIP
+# switch instead of the rotary switch. Add it to any Mini V4 image flashed on
+# one:
+#
+#   west build -b fibril_robomaster_miniv4 apps/node \
+#     -S miniv4-can -S miniv4-actuators -S miniv4-4
+
+name: miniv4-4
+
+boards:
+  /fibril_robomaster_miniv4.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: fibril_robomaster_miniv4.overlay

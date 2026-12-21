@@ -1,0 +1,17 @@
+/ {
+	test_can1: fake_can1 {
+		compatible = "zephyr,fake-can";
+		status = "okay";
+	};
+
+	/* A master-can-id inside the motor CAN ID range, so that assigning it to
+	 * a slot can be refused for that reason alone. No child: the bus has
+	 * run-time slots only. */
+	robstride_low_master: robstride-low-master-bus {
+		compatible = "robstride,bus";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cans = <&test_can1>;
+		master-can-id = <0x10>;
+	};
+};

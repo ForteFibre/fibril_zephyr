@@ -57,3 +57,17 @@ properties:
 
       Set it when the value the device itself reports is worth the bus time,
       such as during bring-up with the shell.
+
+  centered:
+    type: boolean
+    description: |
+      Single-turn encoders only. When the driver builds its accumulator, at
+      start and after the encoder comes back from offline, it reads the upper
+      half of the revolution as negative: the position starts between minus
+      and plus half a revolution of the encoder's zero point instead of
+      between 0 and one revolution.
+
+      A single-turn device cannot tell which revolution it is in, so this
+      suits an encoder geared 2:1 to a joint that stays within a quarter turn
+      of its zero at power-up, such as a steering axis. Started outside that
+      range, the position is off by one revolution of the encoder.

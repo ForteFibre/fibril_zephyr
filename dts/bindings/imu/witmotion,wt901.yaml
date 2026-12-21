@@ -1,0 +1,49 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  WitMotion WT901 attitude sensor on I2C.
+
+  The device answers register reads and sends nothing by itself, so the
+  driver polls it every poll-period-ms and keeps the latest reading. It reads
+  acceleration, angular velocity and the roll, pitch and yaw the device
+  computes, in one transfer of registers 0x34 to 0x3F. The device's address
+  is 0x50 unless it has been changed over its own configuration registers.
+
+    &i2c4 {
+        status = "okay";
+
+        gyro: wt901@50 {
+            compatible = "witmotion,wt901";
+            reg = <0x50>;
+        };
+    };
+
+compatible: "witmotion,wt901"
+
+include: i2c-device.yaml
+
+properties:
+  poll-period-ms:
+    type: int
+    default: 10
+    description: |
+      Interval between two reads of the device, in ms. The yaw is followed
+      across its wrap from one read to the next, which stays correct as long
+      as the sensor turns less than half a turn between them; at the
+      device's 2000 deg/s saturation that holds for any period below 90 ms.
+
+  stale-timeout-ms:
+    type: int
+    default: 50
+    description: |
+      Age of the latest successful read beyond which a reading is reported
+      stale, in ms. The default allows four failed reads at the default
+      poll period.
+
+  offline-timeout-ms:
+    type: int
+    default: 500
+    description: |
+      Age of the latest successful read beyond which the device is reported
+      offline, in ms. Must not be shorter than stale-timeout-ms.

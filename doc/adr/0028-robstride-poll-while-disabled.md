@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-12-13
 ---
 
-# 0027. 無効な RobStride を停止フレームで問い合わせ、位置を新しく保つ
+# 0028. 無効な RobStride を停止フレームで問い合わせ、位置を新しく保つ
 
 ## Status
 

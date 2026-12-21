@@ -29,45 +29,9 @@
         /* Becomes motor0..motorN on the ROS side, the adapter's names. */
         fcan-ns = "motor{i}";
 
-        /* R1's steering on 0..3, then its extend on 4 and 5, so the
-         * bridge can rename them motor by motor into the adapter's
-         * namespaces. */
-        axes = <&axis0>, <&axis1>, <&axis2>, <&axis3>, <&axis4>, <&axis5>;
+        /* The ODrives are the ODriveMotor parameters node_id and
+         * motor_thermistor, in the bus's run-time slots (odrive.conf). */
+        bus = <&odrive0>;
         status = "okay";
-    };
-};
-
-/* Six ODrives at node_id 0..5 on the one bus, as R1 wired them; odrive.conf
- * raises MOTOR_ODRIVE_MAX_AXES to match. An ODrive not fitted stays
- * NOT_POWERED and publishes zeros; it does not hold up the others. */
-&odrive0 {
-    axis0: axis@0 {
-        compatible = "odrive,axis";
-        reg = <0>;
-    };
-
-    axis1: axis@1 {
-        compatible = "odrive,axis";
-        reg = <1>;
-    };
-
-    axis2: axis@2 {
-        compatible = "odrive,axis";
-        reg = <2>;
-    };
-
-    axis3: axis@3 {
-        compatible = "odrive,axis";
-        reg = <3>;
-    };
-
-    axis4: axis@4 {
-        compatible = "odrive,axis";
-        reg = <4>;
-    };
-
-    axis5: axis@5 {
-        compatible = "odrive,axis";
-        reg = <5>;
     };
 };

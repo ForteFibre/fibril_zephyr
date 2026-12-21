@@ -4,7 +4,7 @@
 # How a RoboMaster Mini V4 reaches the bus, with nothing about what it does
 # there. A deployment snippet is layered on top of it:
 #
-#   west build -b fibril_robomaster_miniv4 apps/node -S miniv4-usb -S miniv4-md-qdec4
+#   west build -b fibril_robomaster_miniv4 apps/node -S miniv4-usb -S miniv4-md
 #
 # A PC on SocketCAN sees the whole fibril_can bus, this node's own traffic
 # included, through one canX interface: the hub joins the USB-facing external

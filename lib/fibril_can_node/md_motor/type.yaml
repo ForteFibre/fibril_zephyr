@@ -66,8 +66,10 @@ types:
       # A trip holds until reset_safety or until this is set to 0 and back.
       stall/timeout_ms: { type: u32, default: 0 }
 
-      # The AdcPort this motor's calibration watches. 255 means the port with
-      # this motor's own index, CanMotorMbed's default mapping.
+      # The AdcPort this motor's calibration watches. 255 means the motor's
+      # own port, CanMotorMbed's default mapping: ESC ID - 1 for a RoboMaster
+      # (port N - 1 is the torque of ESC ID N in miniv4-adc), the instance
+      # index otherwise.
       adc/port: { type: u8, default: 255 }
 
       # feedback.current is the motor's current in A, times the sign of
@@ -93,6 +95,33 @@ types:
       # bits of the parameters above keep their place.
       adc/direction: { type: u8, default: 0 }
 
+      # The connection (doc/adr/0027): which motor and which encoder this
+      # instance uses, as a kind and the device's own ID. Read once, when the
+      # master settles the connection (CONFIGURE); a later PARAM_SET that
+      # changes them is refused, and new values take a restart.
+      #
+      # motor/kind: 1 RoboMaster (motor/id is the ESC's ID, 1..8, whose motor
+      # the Devices table names). 255 not connected, which leaves the instance
+      # disabled.
+      motor/kind: { type: u8, default: 255 }
+      motor/id: { type: u8, default: 255 }
+      # encoder/kind: 1 a RoboMaster's rotor angle (encoder/id is the ESC's
+      # ID), 2 a quadrature input (the port, 0 for ENC0), 3 an AMT21 (its
+      # node address, as in 0x54). 255 not connected: the instance takes
+      # DUTY only.
+      encoder/kind: { type: u8, default: 255 }
+      encoder/id: { type: u8, default: 255 }
+      # Flips the encoder alone, for one whose counts run against the motor's
+      # positive current. `invert` flips the whole loop instead.
+      encoder/invert: { type: bool, default: false }
+      # The zero point, in user units: position reads gain x counts (after
+      # the flips) minus this. For an absolute encoder whose own zero cannot
+      # be moved. can_md_controller's encoder.offset did the same once at
+      # start; this one holds after the encoder's position is rebuilt too.
+      # Not a connection parameter, so it can change while running, but the
+      # position jumps: the closed loop drops to DUTY 0 as on a rebuild.
+      encoder/offset: { type: f32, default: 0.0 }
+
     topics:
       # DUTY, VELOCITY and POSITION. TORQUE and TRAJECTORY are ignored with a
       # warning, as can_md_controller did; use `trajectory` for the latter.
@@ -103,20 +132,23 @@ types:
           value: f32
         ros: { type: fibril_control_msgs/msg/Target }
 
-      # A cascaded position target with velocity and acceleration
-      # feed-forward. The feed-forward lapses 100 ms after the last point, so
-      # a trajectory has to keep streaming.
+      # A cascaded position target with velocity and duty feed-forward. The
+      # duty feed-forward is accel_ff_gain x acceleration plus `effort`, a
+      # duty in the same direction as feedback.output, for a load the
+      # master knows such as gravity. Both lapse 100 ms after the last
+      # point, so a trajectory has to keep streaming, also while it holds.
       #
       # The bridge drops a message whose arrays are shorter than declared
-      # here, so every point must fill positions, velocities and
-      # accelerations, unlike can_md_controller where the last two were
-      # optional.
+      # here, so every point must fill positions, velocities, accelerations
+      # and effort (0 when there is no load to cancel), unlike
+      # can_md_controller where the last three were optional.
       trajectory:
         dir: m2s
         fields:
           positions: { type: f32, len: 1 }
           velocities: { type: f32, len: 1 }
           accelerations: { type: f32, len: 1 }
+          effort: { type: f32, len: 1 }
         ros: { type: trajectory_msgs/msg/JointTrajectoryPoint }
 
       # 100 Hz, the rate a CanMotorMbed bulk feedback was usually set to.

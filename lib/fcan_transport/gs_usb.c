@@ -18,6 +18,12 @@
 
 #include <cannectivity/usb/class/gs_usb.h>
 
+#if defined(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_NODE_ID)
+#include <zephyr/sys/printk.h>
+
+#include <node_id/node_id.h>
+#endif
+
 LOG_MODULE_DECLARE(fcan_transport, CONFIG_FCAN_TRANSPORT_LOG_LEVEL);
 
 /* gs_usb.c's USBD_DEFINE_CLASS naming: the single "gs_usb" devicetree node
@@ -33,7 +39,6 @@ LOG_MODULE_DECLARE(fcan_transport, CONFIG_FCAN_TRANSPORT_LOG_LEVEL);
  */
 #define FCAN_GS_USB_VID          0x1209U
 #define FCAN_GS_USB_PID          0xca01U
-#define FCAN_GS_USB_MANUFACTURER "CANnectivity"
 #define FCAN_GS_USB_PRODUCT      "CANnectivity USB to CAN adapter"
 #define FCAN_GS_USB_MAX_POWER    125U /* 250 mA; bMaxPower counts 2 mA units */
 
@@ -41,9 +46,40 @@ USBD_DEVICE_DEFINE(
   usbd, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)), FCAN_GS_USB_VID, FCAN_GS_USB_PID);
 
 USBD_DESC_LANG_DEFINE(lang);
-USBD_DESC_MANUFACTURER_DEFINE(mfr, FCAN_GS_USB_MANUFACTURER);
+USBD_DESC_MANUFACTURER_DEFINE(mfr, CONFIG_FCAN_TRANSPORT_GS_USB_MANUFACTURER);
 USBD_DESC_PRODUCT_DEFINE(product, FCAN_GS_USB_PRODUCT);
+#if defined(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_FIXED)
+USBD_DESC_STRING_DEFINE(sn, CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL, USBD_DUT_STRING_SERIAL_NUMBER);
+#elif defined(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_NODE_ID)
+/* The prefix, '-', the switch's value (at most 3 digits) and the NUL. */
+static uint8_t sn_ascii[sizeof(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX) + 4];
+/* bLength is set once the string is built, before the descriptor is added. */
+static struct usbd_desc_node sn = {
+  .str =
+    {
+      .utype = USBD_DUT_STRING_SERIAL_NUMBER,
+      .ascii7 = true,
+    },
+  .ptr = sn_ascii,
+  .bDescriptorType = USB_DESC_STRING,
+};
+
+static void sn_build(void)
+{
+  uint8_t id = 0U;
+  const int err = node_id_read(&id);
+
+  if (err != 0) {
+    LOG_ERR("node_id_read failed (%d); the USB serial number uses 00", err);
+    id = 0U;
+  }
+  const int len = snprintk(
+    (char *)sn_ascii, sizeof(sn_ascii), "%s-%02u", CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX, id);
+  sn.bLength = (uint8_t)(2 * (len + 1));
+}
+#else
 USBD_DESC_SERIAL_NUMBER_DEFINE(sn);
+#endif
 USBD_DESC_CONFIG_DEFINE(fs_config_desc, "Full-Speed Configuration");
 
 USBD_CONFIGURATION_DEFINE(
@@ -70,6 +106,9 @@ static int usbd_setup(void)
     return err;
   }
 
+#if defined(CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_NODE_ID)
+  sn_build();
+#endif
   err = usbd_add_descriptor(&usbd, &sn);
   if (err != 0) {
     LOG_ERR("usbd_add_descriptor(sn) failed (%d)", err);

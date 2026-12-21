@@ -21,6 +21,20 @@ config ENCODER_AMT21_MAX_ENCODERS
 	  addressing scheme allows up to 64, but each slot costs a pointer, so
 	  the default is sized for typical use.
 
+config ENCODER_AMT21_RUNTIME_SLOTS
+	int "Encoders per AMT21 bus whose address is set at run time"
+	default 0
+	range 0 64
+	help
+	  Encoder devices each bus defines with no address, beside its
+	  devicetree child nodes. amt21_slot_assign() gives one its node
+	  address and resolution once, after which the bus polls it like a
+	  child node. For a deployment that reads the addresses from
+	  parameters at start-up (doc/adr/0027-device-table-and-references.md).
+
+	  Children and slots together must fit ENCODER_AMT21_MAX_ENCODERS.
+	  Each slot costs one encoder device's data, polled or not.
+
 config ENCODER_AMT21_THREAD_STACK_SIZE
 	int "AMT21 poll thread stack size"
 	default 1024

@@ -63,6 +63,11 @@ void encoder_accum_invalidate(struct encoder_accum * accum)
   accum->valid = false;
 }
 
+void encoder_accum_mark_gap(struct encoder_accum * accum)
+{
+  accum->has_prev_cycle = false;
+}
+
 void encoder_accum_update(
   struct encoder_accum * accum, uint64_t raw, uint32_t now_cycle,
   struct encoder_accum_sample * sample)

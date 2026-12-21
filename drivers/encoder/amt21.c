@@ -123,6 +123,9 @@ struct amt21_bus_config
   uint32_t offline_poll_interval_ms;
   uint8_t max_retries;
   uint8_t offline_threshold;
+  /* The bus's CONFIG_ENCODER_AMT21_RUNTIME_SLOTS encoders, unassigned until
+   * amt21_slot_assign(). */
+  const struct device * const * slots;
 };
 
 struct amt21_bus_data
@@ -170,6 +173,8 @@ struct amt21_bus_data
   struct k_thread thread;
 };
 
+/* Written once by amt21_slot_assign() for a run-time slot, before the slot
+ * joins the poll list, and read-only afterwards like a devicetree child's. */
 struct amt21_encoder_config
 {
   const struct device * bus;
@@ -177,6 +182,11 @@ struct amt21_encoder_config
   uint8_t resolution;
   bool multiturn;
   bool poll_turns;
+  /* Single-turn only: a rebuild reads the upper half revolution as negative,
+   * so the position starts within half a turn either side of the zero point. */
+  bool centered;
+  /* A run-time slot that amt21_slot_assign() has given an address. */
+  bool assigned;
 };
 
 struct amt21_encoder_data
@@ -342,9 +352,15 @@ static int32_t amt21_turns_from_msg(uint16_t msg)
 
 /** @brief Absolute count an accumulator is rebuilt from. */
 static int64_t amt21_absolute_count(
-  uint32_t single_turn, int32_t turns, bool have_turns, uint8_t resolution)
+  uint32_t single_turn, int32_t turns, bool have_turns, uint8_t resolution, bool centered)
 {
   if (!have_turns) {
+    /* A single-turn device cannot say which revolution it is in, so a
+     * centered one assumes the nearer: the upper half reads as the half turn
+     * below zero. */
+    if (centered && (single_turn >= BIT(resolution - 1U))) {
+      return (int64_t)single_turn - (int64_t)BIT(resolution);
+    }
     return (int64_t)single_turn;
   }
 
@@ -801,7 +817,8 @@ static void amt21_commit_success(
      * consumers that the previous position and any offset no longer apply.
      */
     encoder_accum_reset(
-      &data->accum, amt21_absolute_count(single_turn, turns, have_turns, config->resolution),
+      &data->accum, amt21_absolute_count(
+        single_turn, turns, have_turns, config->resolution, config->centered),
       single_turn);
     data->feedback.position_epoch++;
   }
@@ -852,6 +869,7 @@ static void amt21_commit_success(
 static void amt21_commit_failure(const struct device * bus_dev, const struct device * enc_dev)
 {
   const struct amt21_bus_config * config = bus_dev->config;
+  const struct amt21_encoder_config * enc_config = enc_dev->config;
   struct amt21_encoder_data * data = enc_dev->data;
   k_spinlock_key_t key;
 
@@ -866,11 +884,16 @@ static void amt21_commit_failure(const struct device * bus_dev, const struct dev
    */
   if (data->consecutive_errors >= config->offline_threshold) {
     data->feedback.online = false;
-    /* Long enough offline that the encoder may have turned past the half
-     * revolution the unwrap can resolve, so the accumulator is rebuilt on
-     * recovery rather than continued.
+    /* A multi-turn device reports which revolution it is in, so it is rebuilt
+     * from that. A single-turn one cannot, and rebuilding it from a fixed
+     * range would lose the revolutions it had counted, so it continues from
+     * the revolution nearest the last position.
      */
-    encoder_accum_invalidate(&data->accum);
+    if (enc_config->multiturn) {
+      encoder_accum_invalidate(&data->accum);
+    } else {
+      encoder_accum_mark_gap(&data->accum);
+    }
   }
 
   if (!data->feedback.online) {
@@ -1340,6 +1363,93 @@ int amt21_bus_clear_stats(const struct device * bus_dev)
 }
 
 /* -------------------------------------------------------------------------- */
+/* Run-time slots                                                             */
+/* -------------------------------------------------------------------------- */
+
+static int amt21_bus_register_encoder(
+  const struct device * bus_dev, const struct device * enc_dev);
+
+const struct device * amt21_bus_slot(const struct device * bus_dev, uint8_t index)
+{
+  if (!amt21_is_bus(bus_dev) || (index >= CONFIG_ENCODER_AMT21_RUNTIME_SLOTS)) {
+    return NULL;
+  }
+
+  const struct amt21_bus_config * config = bus_dev->config;
+
+  return config->slots[index];
+}
+
+int amt21_slot_assign(
+  const struct device * dev, uint8_t node_addr, uint8_t resolution, bool multiturn,
+  bool centered)
+{
+  if (!amt21_is_encoder(dev)) {
+    return -EINVAL;
+  }
+
+  /* Only a slot's configuration lives in RAM; a devicetree child's is const. */
+  const struct amt21_encoder_config * config = dev->config;
+  const struct amt21_bus_config * bus_config = config->bus->config;
+  struct amt21_encoder_config * slot = NULL;
+
+  for (uint8_t i = 0; i < CONFIG_ENCODER_AMT21_RUNTIME_SLOTS; ++i) {
+    if (bus_config->slots[i] == dev) {
+      slot = (struct amt21_encoder_config *)config;
+    }
+  }
+
+  if (slot == NULL) {
+    return -EINVAL;
+  }
+
+  if (((node_addr & 0x3U) != 0U) || (node_addr > 0xFCU) ||
+      ((resolution != 12U) && (resolution != 14U)) || (multiturn && centered)) {
+    return -EINVAL;
+  }
+
+  struct amt21_bus_data * bus = config->bus->data;
+  int ret = 0;
+
+  k_mutex_lock(&bus->lock, K_FOREVER);
+
+  if (slot->assigned) {
+    ret = -EALREADY;
+  }
+
+  for (uint8_t i = 0; (ret == 0) && (i < bus->encoder_count); ++i) {
+    const struct amt21_encoder_config * other = bus->encoders[i]->config;
+
+    if (other->node_addr == node_addr) {
+      ret = -EADDRINUSE;
+    }
+  }
+
+  if (ret == 0) {
+    struct amt21_encoder_data * data = dev->data;
+
+    /* Not on the poll list yet, so nothing reads these meanwhile. */
+    slot->node_addr = node_addr;
+    slot->resolution = resolution;
+    slot->multiturn = multiturn;
+    slot->poll_turns = false;
+    slot->centered = centered;
+    slot->assigned = true;
+    encoder_accum_init(&data->accum, resolution, false);
+  }
+
+  k_mutex_unlock(&bus->lock);
+
+  if (ret != 0) {
+    return ret;
+  }
+
+  /* Takes bus->lock itself; the poll thread picks the slot up on its next
+   * scan. */
+  return amt21_bus_register_encoder(config->bus, dev);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Initialisation                                                             */
 /* -------------------------------------------------------------------------- */
 
@@ -1415,7 +1525,8 @@ static int amt21_bus_init(const struct device * dev)
   return 0;
 }
 
-static int amt21_encoder_init(const struct device * dev)
+/* Unused when the bus has run-time slots only. */
+static int __maybe_unused amt21_encoder_init(const struct device * dev)
 {
   const struct amt21_encoder_config * config = dev->config;
   struct amt21_encoder_data * data = dev->data;
@@ -1432,6 +1543,35 @@ static int amt21_encoder_init(const struct device * dev)
 
 #define DT_DRV_COMPAT cui_amt21
 
+#if CONFIG_ENCODER_AMT21_RUNTIME_SLOTS > 0
+
+/* Unassigned until amt21_slot_assign(), so the configuration is in RAM. */
+#define AMT21_SLOT_DEFINE(idx, inst)                                                        \
+  static struct amt21_encoder_data amt21_slot_data_##inst##_##idx;                          \
+  static struct amt21_encoder_config amt21_slot_config_##inst##_##idx = {                   \
+    .bus = DEVICE_DT_INST_GET(inst),                                                        \
+  };                                                                                        \
+  DEVICE_DEFINE(                                                                            \
+    amt21_slot_##inst##_##idx, "amt21_" #inst "_slot" #idx, NULL, NULL,                     \
+    &amt21_slot_data_##inst##_##idx, &amt21_slot_config_##inst##_##idx, POST_KERNEL,       \
+    CONFIG_ENCODER_INIT_PRIORITY, &amt21_encoder_api);
+
+#define AMT21_SLOT_REF(idx, inst) DEVICE_GET(amt21_slot_##inst##_##idx)
+
+#define AMT21_SLOTS_DEFINE(inst)                                                            \
+  LISTIFY(CONFIG_ENCODER_AMT21_RUNTIME_SLOTS, AMT21_SLOT_DEFINE, (), inst)                  \
+  static const struct device * const amt21_slots_##inst[] = {                               \
+    LISTIFY(CONFIG_ENCODER_AMT21_RUNTIME_SLOTS, AMT21_SLOT_REF, (, ), inst)};
+
+#define AMT21_SLOTS_REF(inst) amt21_slots_##inst
+
+#else
+
+#define AMT21_SLOTS_DEFINE(inst)
+#define AMT21_SLOTS_REF(inst) NULL
+
+#endif
+
 #define AMT21_BUS_DE_INIT(inst)                                                   \
   COND_CODE_1(                                                                    \
     DT_INST_NODE_HAS_PROP(inst, de_gpios),                                        \
@@ -1446,10 +1586,13 @@ static int amt21_encoder_init(const struct device * dev)
     DT_INST_PROP(inst, offline_poll_interval_us) > 0,                                       \
     "offline-poll-interval-us must be positive");                                           \
   BUILD_ASSERT(                                                                             \
-    DT_INST_CHILD_NUM_STATUS_OKAY(inst) > 0, "an AMT21 bus needs at least one encoder");    \
+    DT_INST_CHILD_NUM_STATUS_OKAY(inst) + CONFIG_ENCODER_AMT21_RUNTIME_SLOTS > 0,           \
+    "an AMT21 bus needs at least one encoder or CONFIG_ENCODER_AMT21_RUNTIME_SLOTS");       \
   BUILD_ASSERT(                                                                             \
-    DT_INST_CHILD_NUM_STATUS_OKAY(inst) <= CONFIG_ENCODER_AMT21_MAX_ENCODERS,               \
+    DT_INST_CHILD_NUM_STATUS_OKAY(inst) + CONFIG_ENCODER_AMT21_RUNTIME_SLOTS <=             \
+      CONFIG_ENCODER_AMT21_MAX_ENCODERS,                                                    \
     "more encoders than CONFIG_ENCODER_AMT21_MAX_ENCODERS allows");                         \
+  AMT21_SLOTS_DEFINE(inst)                                                                  \
   static K_THREAD_STACK_DEFINE(                                                             \
     amt21_stack_##inst, CONFIG_ENCODER_AMT21_THREAD_STACK_SIZE);                            \
   static struct amt21_bus_data amt21_bus_data_##inst;                                       \
@@ -1465,6 +1608,7 @@ static int amt21_encoder_init(const struct device * dev)
       DIV_ROUND_UP(DT_INST_PROP(inst, offline_poll_interval_us), USEC_PER_MSEC),            \
     .max_retries = DT_INST_PROP(inst, max_retries),                                         \
     .offline_threshold = DT_INST_PROP(inst, offline_threshold),                             \
+    .slots = AMT21_SLOTS_REF(inst),                                                         \
   };                                                                                        \
   static int amt21_bus_init_##inst(const struct device * dev)                                \
   {                                                                                          \
@@ -1499,6 +1643,9 @@ DT_INST_FOREACH_STATUS_OKAY(AMT21_BUS_DEFINE)
   BUILD_ASSERT(                                                                            \
     !DT_INST_PROP(inst, poll_turns) || DT_INST_PROP(inst, multiturn),                      \
     "poll-turns needs multiturn");                                                         \
+  BUILD_ASSERT(                                                                            \
+    !DT_INST_PROP(inst, centered) || !DT_INST_PROP(inst, multiturn),                       \
+    "centered is for single-turn encoders");                                               \
   static struct amt21_encoder_data amt21_encoder_data_##inst;                              \
   static const struct amt21_encoder_config amt21_encoder_config_##inst = {                 \
     .bus = DEVICE_DT_GET(DT_INST_PARENT(inst)),                                            \
@@ -1506,6 +1653,7 @@ DT_INST_FOREACH_STATUS_OKAY(AMT21_BUS_DEFINE)
     .resolution = DT_INST_PROP(inst, resolution),                                          \
     .multiturn = DT_INST_PROP(inst, multiturn),                                            \
     .poll_turns = DT_INST_PROP(inst, poll_turns),                                          \
+    .centered = DT_INST_PROP(inst, centered),                                              \
   };                                                                                       \
   DEVICE_DT_INST_DEFINE(                                                                   \
     inst, amt21_encoder_init, NULL, &amt21_encoder_data_##inst,                            \

@@ -9,21 +9,20 @@ description: |
   the schema's `instances:` entry, so describing the wiring is the whole of
   adding the function to an image.
 
-  One node covers every ODrive the board drives. Each entry of `axes` becomes
-  one schema instance, in the order written, so instance 0 on the bus is the
-  first phandle here. The order is the contract with the ROS side, as the
-  adapter's motor0..motorN were; reordering the list renames every joint.
+  One node covers every ODrive the board drives, on one odrive,bus. The
+  schema always carries CONFIG_FIBRIL_CAN_NODE_ODRIVE_MAX instances; each
+  instance's `node_id` and `motor_thermistor` parameters say which ODrive it
+  drives, and the configure handler puts it into one of the bus's run-time
+  slots (CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS) when the master settles the
+  connection (doc/adr/0027). An instance whose node_id is 255 stays disabled
+  and does not reach the ROS graph.
 
     fcan_odrive: fcan-odrive {
         compatible = "fibril,fcan-odrive";
         fcan-ns = "motor{i}";
-        axes = <&steer0>, <&steer1>, <&steer2>, <&steer3>;
+        bus = <&odrive0>;
         status = "okay";
     };
-
-  The axes themselves stay where the driver expects them, as `odrive,axis`
-  children of an `odrive,bus` node, and may be spread over several buses.
-  This node only says which of them the bus should see and in what order.
 
   This node carries no reg and there is no reason to have two of them. The
   implementation reads the first enabled node only, so a second one is a build
@@ -46,12 +45,10 @@ properties:
       is 1; the codegen keys that rule on the ceiling rather than on how many
       axes are wired.
 
-  axes:
-    type: phandles
+  bus:
+    type: phandle
     required: true
     description: |
-      One `odrive,axis` node per ODrive, in bus-instance order.
-
-      The count has to fit CONFIG_FIBRIL_CAN_NODE_ODRIVE_MAX. CMake cannot
-      read a phandle list, so the ceiling is a Kconfig value rather than this
-      length; a BUILD_ASSERT in the implementation catches an overflow.
+      The `odrive,bus` whose run-time slots the instances take. Set
+      CONFIG_MOTOR_ODRIVE_RUNTIME_SLOTS to the most ODrives an image drives
+      on it.

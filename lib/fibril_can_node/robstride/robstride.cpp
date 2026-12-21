@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * RobStride actuators on the bus. Binds the schema's RobstrideMotor block
- * type to the motor devices the devicetree names, one instance per entry of
- * `motors`.
+ * type to the actuators each instance's can_id and model parameters name, on
+ * the robstride,bus the devicetree gives it. The connection is settled once,
+ * by the configure handler, into one of the bus's run-time slots
+ * (doc/adr/0027); a change to it takes a restart.
  *
  * Everything that touches the motor happens in the tick. The service
  * handlers run on whichever thread drives fcan_poll, which behind a CAN hub
@@ -25,6 +27,9 @@
 #include <drivers/motor/robstride.h>
 
 #include <fibril_can_node/func.h>
+#if defined(CONFIG_FIBRIL_CAN_NODE_DEVICES)
+#include <fibril_can_node/device_table.hpp>
+#endif
 
 #include "schema_gen.hpp"
 
@@ -44,21 +49,25 @@ using save_parameters_resp = fcan_gen::robstridemotor::save_parameters_resp;
  * from the bus.
  */
 BUILD_ASSERT(
-  DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
-  "exactly one enabled fibril,fcan-robstride node; put every actuator in its motors");
+  DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1, "exactly one enabled fibril,fcan-robstride node");
 
-#define MOTOR_DEV_BY_IDX(node_id, prop, idx) DEVICE_DT_GET(DT_PHANDLE_BY_IDX(node_id, prop, idx))
+static const struct device * const bus = DEVICE_DT_GET(DT_INST_PHANDLE(0, bus));
 
-static const struct device * const motors[] = {
-  DT_INST_FOREACH_PROP_ELEM_SEP(0, motors, MOTOR_DEV_BY_IDX, (, ))
+static constexpr uint8_t max_motors = fcan_gen::robstridemotor::max_count;
+
+/* can_id naming no actuator. */
+static constexpr uint8_t can_id_none = 255;
+
+/* The model parameter's numbers, never reused. 0 is left unassigned, so a
+ * zeroed value does not read as a model. */
+enum model_number : uint8_t {
+  MODEL_RS00 = 1,
+  MODEL_RS05 = 2,
 };
 
-/* max_count is a Kconfig ceiling rather than the devicetree's length, because
- * CMake cannot read a phandle list. An extra actuator would otherwise be
- * silently unreachable from the bus.
- */
-BUILD_ASSERT(ARRAY_SIZE(motors) <= fcan_gen::robstridemotor::max_count,
-             "more motors wired than CONFIG_FIBRIL_CAN_NODE_ROBSTRIDE_MAX");
+/* Each instance's actuator, a slot the configure handler assigned, or NULL.
+ * Written once before `connected` under `lock`; read-only afterwards. */
+static const struct device * motors[max_motors];
 
 /* fibril_control_msgs/msg/Target's constants. The message carries the output
  * domain as a number, so this table has to agree with that package.
@@ -105,6 +114,9 @@ enum param_bit {
   PARAM_BIT_VELOCITY_CUR_KI,
   PARAM_BIT_CURRENT_CUR_KP,
   PARAM_BIT_CURRENT_CUR_KI,
+  PARAM_BIT_CAN_ID,
+  PARAM_BIT_MODEL,
+  PARAM_BIT_LIMITS,
 };
 
 /* The parameters each run mode is written from. A change to any of them, or
@@ -208,7 +220,15 @@ struct motor_state
   bool overtemp;
 };
 
-static struct motor_state states[ARRAY_SIZE(motors)];
+static struct motor_state states[max_motors];
+
+/* Under `lock`. The tick leaves an instance alone until it is set. */
+static bool connected[max_motors];
+/* The tick's: it has handed the driver the instance's mode parameters. */
+static bool started[max_motors];
+/* The connection as the configure handler settled it. */
+static uint8_t settled_can_id[max_motors];
+static uint8_t settled_model[max_motors];
 
 /* Guards the request block, which is the whole of what the poll thread
  * writes. Everything else in motor_state belongs to the tick. Held only
@@ -433,6 +453,8 @@ static void apply_motion_target(
 }
 
 /* Consumes what the service handlers left behind. */
+static void apply_limits(uint8_t inst);
+
 static void drain_requests(uint8_t inst, const struct robstride_feedback * fb, bool measured,
                            int64_t now)
 {
@@ -449,6 +471,9 @@ static void drain_requests(uint8_t inst, const struct robstride_feedback * fb, b
     tunable_read(inst, &s->tune);
 
     apply_mode_params(inst, req.params_changed);
+    if ((req.params_changed & BIT(PARAM_BIT_LIMITS)) != 0U) {
+      apply_limits(inst);
+    }
   }
 
   if (req.enable) {
@@ -631,7 +656,7 @@ static fcan_gen::svc_status reset_encoder(
   if (!req.offset) {
     struct robstride_feedback fb;
 
-    if (robstride_get_feedback(motors[inst], &fb) != 0) {
+    if ((motors[inst] == nullptr) || (robstride_get_feedback(motors[inst], &fb) != 0)) {
       LOG_WRN("motor %u: reset_encoder refused, no position yet", inst);
       resp.success = false;
       return FCAN_SVC_APP_ERROR;
@@ -667,14 +692,117 @@ static fcan_gen::svc_status save_parameters(uint8_t inst, save_parameters_resp &
 
 static int robstride_func_init(void)
 {
-  for (size_t i = 0; i < ARRAY_SIZE(motors); i++) {
-    if (!device_is_ready(motors[i])) {
-      LOG_ERR("motor %u: %s not ready", (unsigned)i, motors[i]->name);
-      return -ENODEV;
-    }
+  if (!device_is_ready(bus)) {
+    LOG_ERR("%s not ready", bus->name);
+    return -ENODEV;
   }
 
   return 0;
+}
+
+static bool model_from_number(uint8_t number, enum robstride_model * model)
+{
+  switch (number) {
+    case MODEL_RS00:
+      *model = ROBSTRIDE_MODEL_RS00;
+      return true;
+    case MODEL_RS05:
+      *model = ROBSTRIDE_MODEL_RS05;
+      return true;
+    default:
+      return false;
+  }
+}
+
+/* Assigns the bus's slots to the instances whose can_id names an actuator, in
+ * instance order. Two instances naming the same can_id are both left out. */
+static void connect_all(uint8_t count)
+{
+  uint8_t slot = 0;
+
+  for (uint8_t i = 0; i < count; i++) {
+    const fcan_gen::robstridemotor m(i);
+    const uint8_t can_id = m.param_can_id();
+    const uint8_t number = m.param_model();
+    enum robstride_model model;
+
+    settled_can_id[i] = can_id;
+    settled_model[i] = number;
+
+    if (can_id == can_id_none) {
+      continue;
+    }
+
+    bool shared = false;
+
+    for (uint8_t j = 0; j < count; j++) {
+      if ((j != i) && (fcan_gen::robstridemotor(j).param_can_id() == can_id)) {
+        shared = true;
+      }
+    }
+
+    if (shared) {
+      LOG_ERR("motor %u: can_id %u named twice, disabled", i, can_id);
+      continue;
+    }
+
+    if (!model_from_number(number, &model)) {
+      LOG_ERR("motor %u: model %u unknown, disabled", i, number);
+      continue;
+    }
+
+    const struct device * dev = robstride_bus_slot(bus, slot);
+
+    if (dev == nullptr) {
+      LOG_ERR("motor %u: more actuators than CONFIG_MOTOR_ROBSTRIDE_RUNTIME_SLOTS", i);
+      continue;
+    }
+
+    /* Refuses a can_id out of range, the bus's own master id, and one a
+     * devicetree child already has. */
+    const int ret = robstride_slot_assign(dev, can_id, model);
+
+    if (ret != 0) {
+      LOG_ERR("motor %u: can_id %u refused (%d), disabled", i, can_id, ret);
+      continue;
+    }
+
+    slot++;
+
+    k_spinlock_key_t key = k_spin_lock(&lock);
+
+    motors[i] = dev;
+    connected[i] = true;
+    k_spin_unlock(&lock, key);
+    LOG_INF("motor %u: can_id %u", i, can_id);
+  }
+}
+
+static void configure(uint8_t count, bool * enabled)
+{
+  static bool applied;
+
+#if defined(CONFIG_FIBRIL_CAN_NODE_DEVICES)
+  /* The bus's bitrate comes from the device table. */
+  device_table::settle();
+#endif
+
+  if (!applied) {
+    applied = true;
+    connect_all(count);
+  }
+
+  for (uint8_t i = 0; i < count; i++) {
+    const fcan_gen::robstridemotor m(i);
+    const bool unchanged =
+      (m.param_can_id() == settled_can_id[i]) && (m.param_model() == settled_model[i]);
+    const bool is_connected = motors[i] != nullptr;
+
+    enabled[i] = is_connected && unchanged;
+    if (is_connected && !unchanged) {
+      LOG_WRN("motor %u: connection changed, disabled until a restart", i);
+    }
+  }
 }
 
 /* Handlers are registered per instance, so the bound index is the only thing
@@ -683,7 +811,10 @@ static int robstride_func_init(void)
  */
 static int robstride_func_start(void)
 {
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(motors); i++) {
+  fcan_gen::robstridemotor::on_configure(
+    [](uint8_t count, bool * enabled) noexcept { configure(count, enabled); });
+
+  for (uint8_t i = 0; i < max_motors; i++) {
     fcan_gen::robstridemotor m(i);
 
     m.on_enable([i](const enable_req & req, enable_resp & resp, fcan_gen::call_handle) noexcept {
@@ -700,21 +831,58 @@ static int robstride_func_start(void)
       [i](const save_parameters_req &, save_parameters_resp & resp,
           fcan_gen::call_handle) noexcept { return save_parameters(i, resp); });
     m.on_params_changed([i](uint32_t changed_mask) noexcept { params_changed(i, changed_mask); });
+    m.on_param_set_configured(
+      [i](fcan_gen::robstridemotor::param_id param, const uint8_t *, uint8_t) noexcept {
+        using id = fcan_gen::robstridemotor::param_id;
+
+        if ((param == id::can_id) || (param == id::model)) {
+          LOG_WRN("motor %u: the connection changes only with a restart; PARAM_SET refused", i);
+          return false;
+        }
+        return true;
+      });
 
     tunable_read(i, &states[i].tune);
-
-    /* Every mode, unconditionally, so that a motor whose values were edited
-     * over its own USB link comes back to the schema's rather than behaving
-     * differently from the identical joint beside it. */
-    apply_mode_params(i, UINT32_MAX);
-
-    /* The ROS 2 original starts with the motor enabled and only a manual
-     * disable holding it back. Nothing is driven yet: the output stays off
-     * until the first command arrives. */
-    states[i].enabled = true;
   }
 
   return 0;
+}
+
+/* The `limits` parameter, each 0 standing for the model's own. The driver
+ * clamps every field to the model. */
+static void apply_limits(uint8_t inst)
+{
+  const fcan_gen::robstridemotor m(inst);
+  const auto values = m.param_limits();
+  /* Above every model's, so the driver's clamp turns it into the model's. */
+  const float unset = 1.0e6F;
+  const auto pick = [unset](float v) { return (v > 0.0F) ? v : unset; };
+  struct robstride_limits limits = {
+    .current = pick(values[0]),
+    .velocity = pick(values[2]),
+    .torque = pick(values[1]),
+  };
+
+  if (robstride_set_limits(motors[inst], &limits) != 0) {
+    LOG_WRN("motor %u: limits rejected", inst);
+  }
+}
+
+/* The first tick an instance is connected on. */
+static void start_motor(uint8_t inst)
+{
+  apply_limits(inst);
+
+  /* Every mode, unconditionally, so that a motor whose values were edited
+   * over its own USB link comes back to the schema's rather than behaving
+   * differently from the identical joint beside it. */
+  apply_mode_params(inst, UINT32_MAX);
+
+  /* The ROS 2 original starts with the motor enabled and only a manual
+   * disable holding it back. Nothing is driven yet: the output stays off
+   * until the first command arrives. */
+  states[inst].enabled = true;
+  started[inst] = true;
 }
 
 /*
@@ -758,7 +926,20 @@ static void robstride_func_tick(void)
     LOG_WRN("master lost, every motor off until commanded again");
   }
 
-  for (uint8_t i = 0; i < (uint8_t)ARRAY_SIZE(motors); i++) {
+  for (uint8_t i = 0; i < max_motors; i++) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    const bool is_connected = connected[i];
+
+    k_spin_unlock(&lock, key);
+
+    if (!is_connected) {
+      continue;
+    }
+
+    if (!started[i]) {
+      start_motor(i);
+    }
+
     struct robstride_feedback fb;
     const bool measured = robstride_get_feedback(motors[i], &fb) == 0;
 
@@ -787,7 +968,7 @@ static void robstride_func_tick(void)
 FIBRIL_FCAN_FUNC_DEFINE(
   robstride,
   .array = fcan_gen::robstridemotor::block_array_index,
-  .count = (uint8_t)ARRAY_SIZE(motors),
+  .count = max_motors,
   .init = robstride_func_init,
   .start = robstride_func_start,
   .tick = robstride_func_tick);
