@@ -1,11 +1,17 @@
+common:
+  tags:
+    - drivers
+    - encoder
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+  integration_platforms:
+    - native_sim
+    - native_sim/native/64
+
 tests:
-  drivers.encoder.vernier:
-    tags:
-      - drivers
-      - encoder
-    platform_allow:
-      - native_sim
-      - native_sim/native/64
-    integration_platforms:
-      - native_sim
-      - native_sim/native/64
+  drivers.encoder.vernier: {}
+  # Slots given their inputs and tooth counts at run time.
+  drivers.encoder.vernier.runtime_slots:
+    extra_configs:
+      - CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS=3

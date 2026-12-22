@@ -1,7 +1,17 @@
+config ENCODER_VERNIER_RUNTIME_SLOTS
+	int "Vernier encoders whose inputs and tooth counts are set at run time"
+	default 0
+	range 0 16
+	help
+	  Encoder devices defined with no inputs, beside the devicetree's
+	  fibril,vernier-encoder nodes. vernier_slot_assign() gives one its
+	  inputs and tooth counts once. For a deployment that reads them from
+	  parameters at start-up (doc/adr/0030-composite-encoder-block.md).
+
 config ENCODER_VERNIER
 	bool "Vernier encoder"
 	default y
-	depends on DT_HAS_FIBRIL_VERNIER_ENCODER_ENABLED
+	depends on DT_HAS_FIBRIL_VERNIER_ENCODER_ENABLED || ENCODER_VERNIER_RUNTIME_SLOTS > 0
 	help
 	  Combine two single-turn absolute encoders, on pinions with different
 	  tooth counts that mesh with one gear, into an encoder class device

@@ -52,6 +52,8 @@ struct vernier_config
   int32_t max_mismatch;
   uint8_t confirm_samples;
   bool invert;
+  /** False only for a run-time slot that vernier_slot_assign() has not filled. */
+  bool assigned;
 };
 
 struct vernier_data
@@ -257,6 +259,11 @@ static int vernier_update(const struct device * dev)
   struct vernier_data * data = dev->data;
   struct encoder_feedback a;
   struct encoder_feedback b;
+
+  if (!config->assigned) {
+    return vernier_unavailable(data, false);
+  }
+
   const int ret_a = encoder_get_feedback(config->input_a, &a);
   const int ret_b = encoder_get_feedback(config->input_b, &b);
 
@@ -365,6 +372,10 @@ static int vernier_set_zero(const struct device * dev)
   const struct vernier_config * config = dev->config;
   int ret;
 
+  if (!config->assigned) {
+    return -ENODATA;
+  }
+
   if ((config->zero_a != 0U) || (config->zero_b != 0U)) {
     /* The zero the inputs store and the one in the devicetree would add up. */
     return -ENOTSUP;
@@ -384,6 +395,10 @@ static int vernier_reset(const struct device * dev)
 {
   const struct vernier_config * config = dev->config;
   int ret;
+
+  if (!config->assigned) {
+    return -ENODATA;
+  }
 
   ret = encoder_reset(config->input_a);
   if (ret == 0) {
@@ -463,9 +478,8 @@ static int vernier_input_init(
   return 0;
 }
 
-static int vernier_init(const struct device * dev)
+static int vernier_setup(const struct device * dev, const struct vernier_config * config)
 {
-  const struct vernier_config * config = dev->config;
   struct vernier_data * data = dev->data;
   int ret;
 
@@ -486,10 +500,125 @@ static int vernier_init(const struct device * dev)
     return ret;
   }
 
+  return 0;
+}
+
+static int vernier_init(const struct device * dev)
+{
+  const struct vernier_config * config = dev->config;
+  struct vernier_data * data = dev->data;
+
   data->feedback.stale = true;
+
+  return config->assigned ? vernier_setup(dev, config) : 0;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Run-time slots                                                             */
+/* -------------------------------------------------------------------------- */
+
+#if CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS > 0
+
+/* Unassigned until vernier_slot_assign(), so the configuration is in RAM. */
+#define VERNIER_SLOT_DEFINE(idx, _)                                                           \
+  static struct vernier_data vernier_slot_data_##idx;                                         \
+  static struct vernier_config vernier_slot_config_##idx;                                     \
+  DEVICE_DEFINE(                                                                              \
+    vernier_slot_##idx, "vernier_slot" #idx, vernier_init, NULL, &vernier_slot_data_##idx,    \
+    &vernier_slot_config_##idx, POST_KERNEL, CONFIG_ENCODER_INIT_PRIORITY, &vernier_api);
+
+#define VERNIER_SLOT_REF(idx, _) DEVICE_GET(vernier_slot_##idx)
+
+LISTIFY(CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS, VERNIER_SLOT_DEFINE, ())
+
+static const struct device * const vernier_slots[] = {
+  LISTIFY(CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS, VERNIER_SLOT_REF, (, ))};
+
+const struct device * vernier_slot(uint8_t index)
+{
+  return (index < ARRAY_SIZE(vernier_slots)) ? vernier_slots[index] : NULL;
+}
+
+/** @brief The slot's configuration, or NULL when @p dev is not a slot. */
+static struct vernier_config * vernier_slot_config_of(const struct device * dev)
+{
+  for (size_t i = 0; i < ARRAY_SIZE(vernier_slots); i++) {
+    if (vernier_slots[i] == dev) {
+      /* Only a slot's configuration lives in RAM; a devicetree node's is const. */
+      return (struct vernier_config *)dev->config;
+    }
+  }
+
+  return NULL;
+}
+
+int vernier_slot_assign(const struct device * dev, const struct vernier_slot_config * slot_config)
+{
+  struct vernier_config * slot = vernier_slot_config_of(dev);
+
+  if ((slot == NULL) || (slot_config == NULL)) {
+    return -EINVAL;
+  }
+
+  if (slot->assigned) {
+    return -EALREADY;
+  }
+
+  if ((slot_config->inputs[0] == NULL) || (slot_config->inputs[1] == NULL) ||
+      (slot_config->inputs[0] == slot_config->inputs[1]) || (slot_config->gear_teeth == 0U) ||
+      !IN_RANGE(slot_config->max_mismatch_millitooth, 1, 500) ||
+      !IN_RANGE(slot_config->confirm_samples, 1, 100)) {
+    return -EINVAL;
+  }
+
+  const struct vernier_config config = {
+    .input_a = slot_config->inputs[0],
+    .input_b = slot_config->inputs[1],
+    .teeth_a = slot_config->input_teeth[0],
+    .teeth_b = slot_config->input_teeth[1],
+    .gear_teeth = slot_config->gear_teeth,
+    .zero_a = slot_config->input_zero_counts[0],
+    .zero_b = slot_config->input_zero_counts[1],
+    .max_mismatch =
+      (int32_t)(((int64_t)slot_config->max_mismatch_millitooth * VERNIER_TOOTH) / 1000),
+    .confirm_samples = slot_config->confirm_samples,
+    .assigned = true,
+  };
+  /* Nothing evaluates the slot's data until `assigned` is set below. */
+  const int ret = vernier_setup(dev, &config);
+
+  if (ret != 0) {
+    return ret;
+  }
+
+  struct vernier_data * data = dev->data;
+  k_spinlock_key_t key = k_spin_lock(&data->lock);
+
+  *slot = config;
+
+  k_spin_unlock(&data->lock, key);
 
   return 0;
 }
+
+#else
+
+const struct device * vernier_slot(uint8_t index)
+{
+  ARG_UNUSED(index);
+
+  return NULL;
+}
+
+int vernier_slot_assign(const struct device * dev, const struct vernier_slot_config * slot_config)
+{
+  ARG_UNUSED(dev);
+  ARG_UNUSED(slot_config);
+
+  return -EINVAL;
+}
+
+#endif
 
 #define VERNIER_INIT(inst)                                                                    \
   BUILD_ASSERT(DT_INST_PROP_LEN(inst, inputs) == 2, "a vernier encoder takes two inputs");    \
@@ -516,6 +645,7 @@ static int vernier_init(const struct device * dev)
       (int32_t)((DT_INST_PROP(inst, max_mismatch_millitooth) * VERNIER_TOOTH) / 1000),        \
     .confirm_samples = DT_INST_PROP(inst, confirm_samples),                                   \
     .invert = DT_INST_PROP(inst, invert_direction),                                           \
+    .assigned = true,                                                                         \
   };                                                                                          \
                                                                                               \
   static struct vernier_data vernier_data_##inst;                                             \
