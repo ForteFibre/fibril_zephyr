@@ -34,7 +34,7 @@ miniv4 のデプロイ snippet が 4 つになった時点で、overlay には�
    - 基板ごとの断片：`dts/fibril/<board>/`。miniv4 には `robomaster.dtsi`（バスを FDCAN2 と FDCAN3 に割り当てる）、`qdec-enc0.dtsi`〜`qdec-enc5.dtsi`（入力 1 本ずつ）とそれを全部取り込む `qdec.dtsi`、`adc.dtsi`、`amt21.dtsi`（RS485 の AMT21 バス。エンコーダは載せない。決定 3）がある。
    - 断片には include guard を置く。overlay はすべて 1 回の C プリプロセッサの実行で処理されるので、2 つの snippet が同じ断片を include しても 1 回しか展開されない。
 
-2. **デプロイ snippet の overlay には、`fibril,fcan-*` のノードだけを書く。** `motors` と `encoders` の並びは、バス上のインスタンス番号であり、ROS 側との約束である。断片には入れず、ハードウェアを最大の構成にしてもこの数は変えない。AdcPort は例外で、決定 7 による。
+2. **デプロイ snippet の overlay には、`fibril,fcan-*` のノードだけを書く。** `motors` と `encoders` の並びは、バス上のインスタンス番号であり、ROS 側との約束である。断片には入れず、ハードウェアを最大の構成にしてもこの数は変えない。AdcPort は例外で、決定 7 による。 MdMotor の `motors` と `encoders` の並びは、[ADR 0025](0025-runtime-device-connection.md) と [ADR 0027](0027-device-table-and-references.md) で無くなった。各インスタンスは param で機器を参照し、インスタンスの数は `CONFIG_FIBRIL_CAN_NODE_MD_MOTOR_MAX` で決まる。
 
 3. **未接続を許し、空回りのコストが小さいデバイスは、断片の中で基板が出せる最大の構成で常に定義する。** 判定には次の 3 つを使う。
    - ハードウェアが無くても init が成功するか。
@@ -46,7 +46,7 @@ miniv4 のデプロイ snippet が 4 つになった時点で、overlay には�
    - qdec：外部に依存しない。基板の文書の表の割り当てなら、6 本の timer は衝突しない。
    - ADC：ドライバは読まれたときにしか変換しない。ただし `miniv4-adc` を重ねると、AdcPort の tick が ADC__0〜ADC__4 の 5 本を、繋がっているかどうかや、どのモータが見ているかによらず 5 ms ごとに変換する（最長のサンプリング時間なので、1 本あたり数十 µs と見ている。実測はしていない）。このコストは入力の繋ぎ方によらず一定で、`miniv4-adc` を重ねなければ無い。トルクのポートは、ドライバが受け取った feedback を写すだけである。
 
-   AMT21 は RS485 で応答を待ってタイムアウトし、RobStride は周期的に指令を送って応答を待つ。この 2 つは、繋いだものだけを書く。
+   AMT21 は RS485 で応答を待ってタイムアウトし、RobStride は周期的に指令を送って応答を待つ。この 2 つは、繋いだものだけを書く。 ADR 0025 と ADR 0027 で、この 2 つにもバスの実行時の枠を足し、param で当てたものだけを巡回するようにした。繋いだものだけを devicetree に書く必要は無くなった。
 
 4. **STB の gpio-hog と RNG は、基板の DTS に置く。** どちらも、どの経路でも同じ配線の事実である（2026-10-11、ユーザーが選んだ）。
 

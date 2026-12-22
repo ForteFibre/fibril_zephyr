@@ -18,11 +18,12 @@ options:
   allocation: static
 
 limits:
-  # The bridge's default plan needs 14 frames at the codegen's max-count
-  # basis (eight valves, eight actuators), against 13 for rc26-robstride on
-  # 16. 24 leaves the planner room for a machine that splits topics by
-  # period.
-  max_frames: 24
+  # The bridge's default plan needs 27 frames at the codegen's max-count
+  # basis (eight valves, eight actuators), 29 with rc26-odom: from fibril_can
+  # v0.5.1 every M->S topic of every instance has a frame of its own
+  # (fibril_can#135), 16 of them here. 40 leaves the planner room for a
+  # machine that splits topics by period.
+  max_frames: 40
   max_copy_entries: 128
   # Every Solenoid and RobstrideMotor service fits a single frame, so
   # nothing needs the reassembly buffer.

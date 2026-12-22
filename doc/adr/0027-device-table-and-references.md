@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-12-04
 ---
 
@@ -7,7 +7,7 @@ date: 2026-12-04
 
 ## Status
 
-Proposed
+Accepted（2026-12-21）
 
 ## Context
 
