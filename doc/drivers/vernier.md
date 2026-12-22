@@ -98,7 +98,7 @@ vernier: vernier-encoder {
 範囲の端から端まで往復させて食い違いの最大と最小を取り、その中央を 0 に寄せると、許容までの余裕が両側で等しくなる。
 中央が `m` 歯のとき、入力 B の `input-zero-counts` に `-m × 16384 / (B の歯数)` を足す（14 bit の入力の場合）。
 
-[samples/drivers/vernier](../../samples/drivers/vernier/README.md) の機構（53 / 17 / 19 歯）で測った値を示す。
+`samples/drivers/vernier` の機構（53 / 17 / 19 歯）で測った値を示す。
 
 | 条件 | 食い違い（歯） |
 | --- | --- |
@@ -109,7 +109,7 @@ vernier: vernier-encoder {
 
 1440 deg/s で食い違いが増える原因は確かめていない。
 
-[samples/drivers/vernier](../../samples/drivers/vernier) が、これらの値を 0.5 秒ごとに出す。
+`samples/drivers/vernier` が、これらの値を 0.5 秒ごとに出す。
 
 ## テスト
 
