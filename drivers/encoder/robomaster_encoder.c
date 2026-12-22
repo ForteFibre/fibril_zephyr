@@ -93,6 +93,7 @@ static void robomaster_encoder_on_rotor(
   data->feedback.online = true;
   data->feedback.stale = false;
   data->feedback.timestamp_ms = k_uptime_get();
+  data->feedback.sample_cycle = rotor->cycle;
 
   k_spin_unlock(&data->lock, key);
 }
