@@ -858,6 +858,7 @@ static void amt21_commit_success(
   data->feedback.online = true;
   data->feedback.stale = false;
   data->feedback.timestamp_ms = k_uptime_get();
+  data->feedback.sample_cycle = now_cycle;
   data->has_reading = true;
   data->consecutive_errors = 0U;
 

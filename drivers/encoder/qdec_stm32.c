@@ -85,7 +85,9 @@ static void qdec_stm32_sample(struct k_timer * timer)
    */
   key = k_spin_lock(&data->lock);
 
-  encoder_accum_update(&data->accum, qdec_stm32_read_counter(dev), k_cycle_get_32(), &sample);
+  const uint32_t now_cycle = k_cycle_get_32();
+
+  encoder_accum_update(&data->accum, qdec_stm32_read_counter(dev), now_cycle, &sample);
 
   data->feedback.valid_mask = ENCODER_FEEDBACK_POSITION;
   data->feedback.position = sample.position;
@@ -99,6 +101,7 @@ static void qdec_stm32_sample(struct k_timer * timer)
   data->feedback.online = true;
   data->feedback.stale = false;
   data->feedback.timestamp_ms = k_uptime_get();
+  data->feedback.sample_cycle = now_cycle;
 
   k_spin_unlock(&data->lock, key);
 }

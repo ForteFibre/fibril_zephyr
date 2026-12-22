@@ -61,6 +61,7 @@
 | [0026](0026-composite-encoder-and-motor.md) | 合成エンコーダと合成モータを、MdMotor とは別のブロック型にし、MdMotor は速度を別のエンコーダから取れるようにする | Proposed |
 | [0027](0027-device-table-and-references.md) | 機器表を Devices ブロック型の配列の param にし、参照の ID を機器自身の ID にする | Accepted |
 | [0028](0028-robstride-poll-while-disabled.md) | 無効な RobStride を停止フレームで問い合わせ、位置を新しく保つ | Accepted |
+| [0029](0029-vernier-encoder-driver.md) | バーニアエンコーダを、2 つのエンコーダを入力に取る encoder クラスの device にする | Proposed |
 
 ```{toctree}
 :maxdepth: 1
@@ -94,4 +95,5 @@
 0026-composite-encoder-and-motor
 0027-device-table-and-references
 0028-robstride-poll-while-disabled
+0029-vernier-encoder-driver
 ```

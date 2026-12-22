@@ -1,0 +1,5 @@
+description: Encoder whose readings the test writes.
+
+compatible: "vnd,encoder"
+
+include: base.yaml

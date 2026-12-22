@@ -100,6 +100,16 @@ struct encoder_feedback
    */
   uint32_t sample_interval_us;
   /**
+   * @brief Instant of the latest successful reading, in k_cycle_get_32() cycles.
+   *
+   * This is the instant the driver measures @ref encoder_feedback.sample_interval_us
+   * from, so comparing it between two encoders tells how far apart their
+   * readings were taken, which @ref encoder_feedback.timestamp_ms is too coarse
+   * for. It wraps around with the cycle counter, so only the difference of two
+   * recent values means anything.
+   */
+  uint32_t sample_cycle;
+  /**
    * @brief Number of times the accumulator lost continuity.
    *
    * The driver advances this whenever it rebuilds the accumulator instead of

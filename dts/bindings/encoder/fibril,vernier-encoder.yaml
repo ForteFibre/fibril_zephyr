@@ -1,0 +1,90 @@
+description: |
+  A gear's absolute position over several revolutions, from two single-turn
+  absolute encoders on pinions with different tooth counts.
+
+    vernier: vernier-encoder {
+        compatible = "fibril,vernier-encoder";
+        inputs = <&pinion_a &pinion_b>;
+        input-teeth = <17 19>;
+        gear-teeth = <53>;
+    };
+
+  The position is unique over lcm(input-teeth) gear teeth, 323 teeth or 6.09
+  gear revolutions above. At start the gear is taken to be within half of that
+  range of its zero. A gear that turns further than that while powered is
+  followed, but comes back wrong after a power cycle.
+
+  An axis that turns without limit needs a range that is a whole number of gear
+  revolutions, that is lcm(input-teeth) divisible by gear-teeth. Only then does
+  the angle within a revolution survive a power cycle after any amount of
+  turning.
+
+  The position is in counts of the gear, 65536 per revolution. It increases when
+  the inputs count up. Both inputs have to count up for the same direction of
+  the gear.
+
+  The node carries no reg, so give each one a distinct name: the device name is
+  the bare node name.
+
+compatible: "fibril,vernier-encoder"
+
+include: base.yaml
+
+properties:
+  inputs:
+    type: phandles
+    required: true
+    description: |
+      The two encoders on the pinions, A and then B. Each has to report a
+      single-turn position of at most 16 bits, one revolution per pinion
+      revolution.
+
+  input-teeth:
+    type: array
+    required: true
+    description: |
+      Tooth counts of pinion A and pinion B, 2 to 1024. Neither may divide the
+      other.
+
+  gear-teeth:
+    type: int
+    required: true
+    description: |
+      Tooth count of the gear both pinions mesh with, 1 to 65535. Only scales
+      the position to gear revolutions, so a wrong value shows up as a wrong
+      scale and not as an error.
+
+  input-zero-counts:
+    type: array
+    default: [0, 0]
+    description: |
+      What input A and input B read as their single-turn position while the gear
+      is at its zero, in counts of the input. Leave it out when the inputs store
+      the zero themselves, which is what encoder_set_zero() does; the call is
+      refused while this is set.
+
+  max-mismatch-millitooth:
+    type: int
+    default: 250
+    description: |
+      Largest disagreement between the two pinions that is accepted, in
+      thousandths of a gear tooth, 1 to 500.
+
+      With coprime tooth counts a true disagreement of more than half a tooth
+      looks like a smaller one in another revolution. The default leaves equal
+      room on both sides: a true disagreement between 0.25 and 0.75 teeth is
+      rejected rather than taken for another position.
+
+  confirm-samples:
+    type: int
+    default: 5
+    description: |
+      Number of successive samples, 1 to 100, that have to agree before a
+      position is reported at start, and before the driver gives up its position
+      for a new one. The encoder goes offline after this many rejected samples
+      in a row.
+
+  invert-direction:
+    type: boolean
+    description: |
+      Report the gear's position and motion with the opposite sign.

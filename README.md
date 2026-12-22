@@ -118,6 +118,7 @@ Zephyr SDK でもキャッシュが効くように、このモジュールが cc
 | --- | --- | --- |
 | エンコーダ | AMT21x アブソリュートエンコーダ（RS485） | [doc/drivers/amt21.md](doc/drivers/amt21.md) |
 | エンコーダ | DJI RoboMaster のロータ角 | [doc/drivers/robomaster_encoder.md](doc/drivers/robomaster_encoder.md) |
+| エンコーダ | バーニア（絶対値エンコーダ 2 個） | [doc/drivers/vernier.md](doc/drivers/vernier.md) |
 | IMU | CruizCore R6093U ジャイロ（UART） | [doc/drivers/r6093u.md](doc/drivers/r6093u.md) |
 | IMU | WitMotion WT901 姿勢センサ（I2C） | [doc/drivers/wt901.md](doc/drivers/wt901.md) |
 | モータ | DJI RoboMaster C610 / C620（CAN） | [doc/drivers/robomaster.md](doc/drivers/robomaster.md) |
@@ -130,6 +131,7 @@ Zephyr SDK でもキャッシュが効くように、このモジュールが cc
 | --- | --- |
 | [samples/drivers/amt21](samples/drivers/amt21) | AMT21x アブソリュートエンコーダの読み出し |
 | [samples/drivers/qdec](samples/drivers/qdec) | STM32 タイマでデコードした直交エンコーダの読み出し |
+| [samples/drivers/vernier](samples/drivers/vernier) | 絶対値エンコーダ 2 個による大ギヤの絶対位置の読み出し |
 | [samples/drivers/can_router](samples/drivers/can_router) | fibril_can のルータを Zephyr の CAN デバイスとして使う |
 | [samples/lib/fibril_can/example_node](samples/lib/fibril_can/example_node) | codegen 出力を使った fibril_can スレーブノード |
 | [samples/lib/fibril_can/hub_gs_usb_self](samples/lib/fibril_can/hub_gs_usb_self) | CAN hub と self ノードを CANnectivity の `gs_usb` 経由で PC に見せる |
