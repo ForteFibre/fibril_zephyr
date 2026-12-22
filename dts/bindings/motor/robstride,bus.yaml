@@ -39,4 +39,6 @@ properties:
     description: >
       Feedback is reported stale when no frame has arrived from a motor within
       this timeout. Feedback arrives as the reply to each command, so this has
-      to leave room for several command intervals.
+      to leave room for several command intervals. A disabled motor is polled
+      with a stop frame at half this timeout (500 ms when it is 0), so its
+      position stays fresh without energising it.

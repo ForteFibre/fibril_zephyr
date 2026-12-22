@@ -20,7 +20,7 @@ LOG_MODULE_REGISTER(motor_robstride, CONFIG_MOTOR_LOG_LEVEL);
 #define ROBSTRIDE_MAX_CANS 4
 #define ROBSTRIDE_CANBUS_UNKNOWN 0xFF
 #define ROBSTRIDE_START_RETRY_MS 500
-/* A disabled motor is silent, so probe it slowly to keep presence known. */
+/* Poll for a disabled motor when there is no feedback timeout to stay inside. */
 #define ROBSTRIDE_PROBE_INTERVAL_MS 500
 /* Largest number of frames one motor can need in a single interval, which is
  * also how many parameters one batch writes or reads back. */
@@ -854,13 +854,21 @@ static size_t robstride_build_tx(
   }
 
   if (!data->enabled) {
-    if ((now - data->last_probe_ms) < ROBSTRIDE_PROBE_INTERVAL_MS) {
+    /* Half the timeout, so one lost reply does not make the reading stale. */
+    const int64_t interval_ms = (bus_config->feedback_timeout_ms > 0U)
+                                  ? (int64_t)(bus_config->feedback_timeout_ms / 2U)
+                                  : ROBSTRIDE_PROBE_INTERVAL_MS;
+
+    if ((now - data->last_probe_ms) < interval_ms) {
       return 0;
     }
 
     data->last_probe_ms = now;
     ctxs[count] = &data->tx_ctx[ROBSTRIDE_TX_STAGE_PROBE];
-    robstride_frame_init(&frames[count++], ROBSTRIDE_TYPE_GET_ID, master, motor_id);
+    /* A stop is answered with a feedback frame, so the position stays known
+     * without energising the motor. Byte 0 stays 0: a stop with 1 there would
+     * also clear the faults. */
+    robstride_frame_init(&frames[count++], ROBSTRIDE_TYPE_STOP, master, motor_id);
     *stage = ROBSTRIDE_TX_STAGE_PROBE;
     return count;
   }
