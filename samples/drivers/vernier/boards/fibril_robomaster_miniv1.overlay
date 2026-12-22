@@ -1,0 +1,62 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * A 53 tooth gear with pinions of 17 and 19 teeth, each carrying an
+ * AMT21-compatible encoder, on the RS485 bus of the RoboMaster Mini V1.
+ */
+
+/* The port and DMA settings are those of samples/drivers/amt21, where the
+ * reason for each value is given. */
+&usart3 {
+	current-speed = <2000000>;
+	de-enable;
+	de-assert-time = <8>;
+	de-deassert-time = <2>;
+	dmas = <&dma1 1 29 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>,
+	       <&dma1 2 28 (STM32_DMA_PERIPH_RX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx", "rx";
+	status = "okay";
+
+	amt21 {
+		compatible = "cui,amt21";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* Two transactions with this gap fit the 1 ms scan. */
+		poll-interval-us = <1000>;
+		response-timeout-us = <200>;
+		inter-command-delay-us = <100>;
+		rx-quiet-period-us = <50>;
+		max-retries = <1>;
+		offline-threshold = <5>;
+
+		pinion_a: encoder@10 {
+			compatible = "cui,amt21-encoder";
+			reg = <0x10>;
+			resolution = <14>;
+		};
+
+		pinion_b: encoder@14 {
+			compatible = "cui,amt21-encoder";
+			reg = <0x14>;
+			resolution = <14>;
+		};
+	};
+};
+
+&dma1 {
+	status = "okay";
+};
+
+&dmamux1 {
+	status = "okay";
+};
+
+/ {
+	vernier-encoder {
+		compatible = "fibril,vernier-encoder";
+		inputs = <&pinion_a &pinion_b>;
+		input-teeth = <17 19>;
+		gear-teeth = <53>;
+	};
+};

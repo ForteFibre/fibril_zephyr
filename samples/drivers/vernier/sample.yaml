@@ -1,0 +1,15 @@
+sample:
+  name: Vernier encoder read
+  description: Follow a gear with two absolute encoders and log its position.
+
+tests:
+  sample.drivers.vernier:
+    tags:
+      - drivers
+      - encoder
+    filter: dt_compat_enabled("fibril,vernier-encoder")
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "vernier_read: .*ret=-?\\d+ pos=-?\\d+"
