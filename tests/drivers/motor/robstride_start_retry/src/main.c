@@ -51,6 +51,8 @@ static size_t captured_count[TEST_CAN_COUNT];
 
 /* Neither transceiver has power until the test grants it. */
 static atomic_t startable[TEST_CAN_COUNT];
+/* Set when something other than the driver stops a controller. */
+static atomic_t stopped[TEST_CAN_COUNT];
 
 DEFINE_FFF_GLOBALS;
 
@@ -90,6 +92,11 @@ static int test_fake_can_send(
     return -EINVAL;
   }
 
+  if (atomic_get(&stopped[idx])) {
+    /* What every controller reports for a send while it is stopped. */
+    return -ENETDOWN;
+  }
+
   if (captured_count[idx] < CAPTURE_MAX) {
     captured[idx][captured_count[idx]] = *frame;
   }
@@ -115,6 +122,8 @@ static int test_fake_can_start(const struct device * dev)
     /* What a bxCAN/FDCAN controller reports when RX stays dominant. */
     return -EIO;
   }
+
+  atomic_set(&stopped[idx], 0);
 
   return 0;
 }
@@ -228,4 +237,20 @@ ZTEST(robstride_start_retry, test_handshake_survives_a_transceiver_that_powers_u
   k_msleep(RETRY_WAIT_MS);
 
   assert_full_handshake(0);
+
+  /*
+   * Something else stops a controller and cannot start it again, as a
+   * bitrate change does while the actuators have no power. The driver
+   * still counts it as started, so only the -ENETDOWN of its sends can
+   * tell it to start the controller again.
+   */
+  atomic_set(&startable[1], 0);
+  atomic_set(&stopped[1], 1);
+  k_msleep(RETRY_WAIT_MS);
+  clear_captures();
+
+  atomic_set(&startable[1], 1);
+  k_msleep(RETRY_WAIT_MS);
+
+  assert_full_handshake(1);
 }

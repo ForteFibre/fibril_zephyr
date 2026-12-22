@@ -6,9 +6,13 @@
 #
 #   west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-robstride
 #
-# This is the bring-up deployment: one actuator, at the CAN id a RobStride
-# ships with. A machine replaces the motor nodes in the overlay with its own
-# ids, models and current limits; nothing else in the image changes.
+# Which actuators are on the bus is the RobstrideMotor parameters can_id,
+# model and limits (doc/apps.md); nothing in the image names one.
+#
+# The RS05 used to get max-current-ma = <2400> here, its 2.4 A rated
+# current, as the full scale of a DUTY target. limits defaults to the
+# model's 11 A peak, so the bridge's parameter file gives each RS05
+# limits: [2.4, 0, 0] to keep DUTY 1.0 at 2.4 A.
 
 name: rc26-robstride
 

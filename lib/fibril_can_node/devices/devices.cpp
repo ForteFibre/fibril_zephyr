@@ -28,6 +28,9 @@
 #if DT_INST_NODE_HAS_PROP(0, amt21_bus)
 #include <drivers/encoder/amt21.h>
 #endif
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+#include <zephyr/drivers/can.h>
+#endif
 
 #include "schema_gen.hpp"
 
@@ -49,6 +52,16 @@ BUILD_ASSERT(
 static const struct device * const rm_motors[] = {DEV_LIST(robomaster_motors)};
 static const struct device * const rm_encoders[] = {DEV_LIST(robomaster_encoders)};
 static const struct device * const qdec_ports[] = {DEV_LIST(qdec_ports)};
+static const struct device * const actuator_cans[] = {DEV_LIST(actuator_cans)};
+
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+#define DT_BITRATE_BY_IDX(node_id, prop, idx) \
+  DT_PROP_OR(DT_PHANDLE_BY_IDX(node_id, prop, idx), bitrate, CONFIG_CAN_DEFAULT_BITRATE),
+
+/* The rate each actuator controller was started at, in actuator_cans order. */
+static const uint32_t actuator_can_dt_bitrates[] = {
+  DT_INST_FOREACH_PROP_ELEM(0, actuator_cans, DT_BITRATE_BY_IDX)};
+#endif
 
 static constexpr uint8_t rm_count = ARRAY_SIZE(rm_motors) - 1U;
 static constexpr uint8_t qdec_count = ARRAY_SIZE(qdec_ports) - 1U;
@@ -81,6 +94,7 @@ static bool rm_ok[8];
 static amt_addresses amt_seen_address;
 static amt_resolutions amt_seen_resolution;
 static amt_multiturns amt_seen_multiturn;
+static amt_multiturns amt_seen_centered;
 static const struct device * amt_dev[8];
 
 static void settle_robomaster(void)
@@ -137,9 +151,10 @@ static void settle_amt21(void)
       continue;
     }
 
-    /* Refuses a bad address or resolution, and an address already polled. */
-    const int ret =
-      amt21_slot_assign(dev, address, amt_seen_resolution[i], amt_seen_multiturn[i]);
+    /* Refuses a bad address or resolution, centered on a multi-turn encoder,
+     * and an address already polled. */
+    const int ret = amt21_slot_assign(
+      dev, address, amt_seen_resolution[i], amt_seen_multiturn[i], amt_seen_centered[i]);
 
     if (ret != 0) {
       LOG_ERR("amt21/address[%u]: 0x%02x refused (%d)", i, address, ret);
@@ -157,6 +172,51 @@ static void settle_amt21(void)
 namespace device_table
 {
 
+/*
+ * The actuator controllers' bitrate. Their drivers started them at boot, at
+ * the devicetree's, and nothing is on them yet: the actuators are assigned
+ * only after this. A controller that refuses the rate keeps the old one.
+ *
+ * A controller already at the rate is left running. One that is stopped and
+ * then will not start (MCAN times out leaving init mode while RX stays
+ * dominant, as with the actuators' power cut) is left to its driver: the
+ * first frame it refuses with -ENETDOWN makes the driver start it again.
+ */
+static void settle_actuator_cans(uint32_t bitrate)
+{
+  for (uint8_t i = 0; actuator_cans[i] != nullptr; i++) {
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+    const struct device * dev = actuator_cans[i];
+
+    if (actuator_can_dt_bitrates[i] == bitrate) {
+      LOG_INF("%s at %u bit/s", dev->name, bitrate);
+      continue;
+    }
+
+    int ret = can_stop(dev);
+
+    if ((ret != 0) && (ret != -EALREADY)) {
+      LOG_ERR("actuator_can/bitrate: %s did not stop (%d)", dev->name, ret);
+      continue;
+    }
+
+    ret = can_set_bitrate(dev, bitrate);
+    if (ret != 0) {
+      LOG_ERR("actuator_can/bitrate: %u refused by %s (%d)", bitrate, dev->name, ret);
+    }
+
+    ret = can_start(dev);
+    if ((ret != 0) && (ret != -EALREADY)) {
+      LOG_ERR("actuator_can/bitrate: %s did not restart (%d)", dev->name, ret);
+    } else {
+      LOG_INF("%s at %u bit/s", dev->name, bitrate);
+    }
+#else
+    ARG_UNUSED(bitrate);
+#endif
+  }
+}
+
 void settle()
 {
   if (settled) {
@@ -170,7 +230,11 @@ void settle()
   amt_seen_address = d.param_amt21__address();
   amt_seen_resolution = d.param_amt21__resolution();
   amt_seen_multiturn = d.param_amt21__multiturn();
+  amt_seen_centered = d.param_amt21__centered();
 
+  /* First, so the actuators the other tables name are spoken to at the
+   * rate they listen at. */
+  settle_actuator_cans(d.param_actuator_can__bitrate());
   settle_robomaster();
   settle_amt21();
 }
@@ -243,11 +307,12 @@ bool encoder_unchanged(uint8_t kind, uint8_t id)
   const amt_addresses address = d.param_amt21__address();
   const amt_resolutions resolution = d.param_amt21__resolution();
   const amt_multiturns multiturn = d.param_amt21__multiturn();
+  const amt_multiturns centered = d.param_amt21__centered();
 
   for (uint8_t i = 0; i < address.size(); i++) {
     if (amt_seen_address[i] == id) {
       return (address[i] == id) && (resolution[i] == amt_seen_resolution[i]) &&
-             (multiturn[i] == amt_seen_multiturn[i]);
+             (multiturn[i] == amt_seen_multiturn[i]) && (centered[i] == amt_seen_centered[i]);
     }
   }
 

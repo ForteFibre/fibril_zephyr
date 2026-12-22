@@ -151,7 +151,7 @@ ccache は環境変数を `ccache.conf` より優先するので、利用者の�
 | エンコーダ（`include/drivers/encoder.h`） | `drivers/encoder/amt21.c` | [AMT21x](drivers/amt21.md) |
 | エンコーダ（`include/drivers/encoder.h`） | `drivers/encoder/qdec_stm32.c` | [直交エンコーダ](drivers/qdec_stm32.md) |
 | エンコーダ（`include/drivers/encoder.h`） | `drivers/encoder/robomaster_encoder.c` | [RoboMaster のロータ角](drivers/robomaster_encoder.md) |
-| IMU（`include/drivers/imu.h`） | `drivers/imu/r6093u.c` | [R6093U](drivers/r6093u.md) |
+| IMU（`include/drivers/imu.h`） | `drivers/imu/r6093u.c`、`drivers/imu/wt901.c` | [R6093U](drivers/r6093u.md)、[WT901](drivers/wt901.md) |
 | モータ（`include/drivers/motor.h`） | `drivers/motor/robomaster.c` | [RoboMaster](drivers/robomaster.md) |
 | モータ（`include/drivers/motor.h`） | `drivers/motor/robstride.c` | [RobStride](drivers/robstride.md) |
 | モータ（`include/drivers/motor.h`） | `drivers/motor/odrive.c` | [ODrive](drivers/odrive.md) |

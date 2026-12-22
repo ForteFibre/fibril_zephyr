@@ -1,0 +1,23 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# rc26-odom with a WT901 attitude sensor in the I2C gyro socket J26 instead
+# of the R6093U in J25: the ground encoders on J11 and J12 and the WT901, as
+# the Odometry block type. It names no node and layers on a deployment the
+# same way rc26-odom does:
+#
+#   west build -b fibril_rc26_mainair_v01 apps/node \
+#     -S rc26-mainair-usb -S rc26-air -S rc26-odom-wt901
+#
+# Take one of rc26-odom and rc26-odom-wt901; both claim the Odometry block.
+
+name: rc26-odom-wt901
+
+boards:
+  # A regex, not a bare name: the key is matched against
+  # "<board>/<qualifiers>", so an exact-match key never fires on a board that
+  # names its SoC.
+  /fibril_rc26_mainair_v01.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: fibril_rc26_mainair_v01.overlay
+      EXTRA_CONF_FILE: odom-wt901.conf

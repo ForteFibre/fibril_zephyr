@@ -1,0 +1,12 @@
+&i2c0 {
+	gyro: wt901@50 {
+		compatible = "witmotion,wt901";
+		reg = <0x50>;
+		poll-period-ms = <5>;
+		stale-timeout-ms = <30>;
+		/* Far below the binding default, so the tests that wait for the
+		 * device to go offline stay short.
+		 */
+		offline-timeout-ms = <100>;
+	};
+};
