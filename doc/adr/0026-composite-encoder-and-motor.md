@@ -211,3 +211,4 @@ ODrive の追従の入力モード（`InputMode.MIRROR`）は、Pro と S1 で�
 - 合成モータの群に、何台まで入れるか。メンバーの数の上限は、配列の param の長さとしてビルドで決まる。
 - メンバーごとに、出力の配分の比が要るか。今は向きだけを持つ。
 - バーニアエンコーダの合成の計算を、CanMotorMbed#245 からどこまで移すか。（[ADR 0029](0029-vernier-encoder-driver.md) で決めた）
+- 決定 1 の合成エンコーダの param の形と、参照の番号。（[ADR 0030](0030-composite-encoder-block.md) で決めた。`redundant` はまだ実装していない）

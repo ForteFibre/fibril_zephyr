@@ -62,6 +62,7 @@
 | [0027](0027-device-table-and-references.md) | 機器表を Devices ブロック型の配列の param にし、参照の ID を機器自身の ID にする | Accepted |
 | [0028](0028-robstride-poll-while-disabled.md) | 無効な RobStride を停止フレームで問い合わせ、位置を新しく保つ | Accepted |
 | [0029](0029-vernier-encoder-driver.md) | バーニアエンコーダを、2 つのエンコーダを入力に取る encoder クラスの device にする | Proposed |
+| [0030](0030-composite-encoder-block.md) | 合成エンコーダを CompositeEncoder ブロック型にし、機器表の機種の 4 番として参照する | Proposed |
 
 ```{toctree}
 :maxdepth: 1
@@ -96,4 +97,5 @@
 0027-device-table-and-references
 0028-robstride-poll-while-disabled
 0029-vernier-encoder-driver
+0030-composite-encoder-block
 ```

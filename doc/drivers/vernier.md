@@ -42,6 +42,13 @@ vernier: vernier-encoder {
 `gear-teeth` は、歯数を大ギヤの回転に換算するときにだけ使う。
 間違えても故障としては検出されず、角度の倍率がずれる。
 
+### 実行時に決める
+
+`CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS` を 1 以上にすると、入力も歯数も持たない device（枠）がその数だけできる。
+`vernier_slot(index)` で取り、`vernier_slot_assign()` で入力と歯数を 1 回だけ当てる。
+当てるまでは `-ENODATA` を返す。
+fibril_can の `CompositeEncoder` が、起動時の param から当てるのに使う（[doc/apps.md](../apps.md) の「合成エンコーダ」）。
+
 ## 零点を合わせる
 
 2 つのピニオンの読みは、大ギヤの零点でどちらも 0 になっている必要がある。

@@ -37,6 +37,13 @@
         status = "okay";
     };
 
+    /* Encoders made of two of the above, such as a vernier of two AMT21. */
+    fcan_composite_encoder: fcan-composite-encoder {
+        compatible = "fibril,fcan-composite-encoder";
+        fcan-ns = "composite_encoder{i}";
+        status = "okay";
+    };
+
     fcan_md_motor: fcan-md-motor {
         compatible = "fibril,fcan-md-motor";
         /* Becomes motor0..motor7 on the ROS side, the names

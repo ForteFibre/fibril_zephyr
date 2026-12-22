@@ -105,6 +105,8 @@ AMT21x のテストは 3 通りに分かれている。
 | `drivers.encoder.amt21.stats` | 原因別カウンタとエラーログを有効 |
 | `drivers.encoder.amt21.shell` | 上記に加えてシェルコマンドを有効 |
 
+バーニアのテストも、枠を 3 つ持つ構成（`drivers.encoder.vernier.runtime_slots`）を別に走らせる。
+
 診断機能は Kconfig で切れる設計なので、有効な場合と無効な場合の両方をビルドして両方の経路を確かめる。
 
 ## CI

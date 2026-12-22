@@ -19,6 +19,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER)
+#include <fibril_can_node/composite_encoder.hpp>
+#endif
 #include <fibril_can_node/device_table.hpp>
 #include <fibril_can_node/func.h>
 
@@ -217,6 +220,11 @@ void settle()
   settle_actuator_cans(d.param_actuator_can__bitrate());
   settle_robomaster();
   settle_amt21();
+
+#if defined(CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER)
+  /* Last: they are made of the encoders above. */
+  composite_encoder::settle();
+#endif
 }
 
 struct motor find_motor(uint8_t kind, uint8_t id)
@@ -259,6 +267,17 @@ const struct device * find_encoder(uint8_t kind, uint8_t id)
     }
     LOG_ERR("no AMT21 at 0x%02x in amt21/address", id);
     return nullptr;
+  case ENCODER_COMPOSITE: {
+#if defined(CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER)
+    const struct device * dev = composite_encoder::find(id);
+
+    if (dev != nullptr) {
+      return dev;
+    }
+#endif
+    LOG_ERR("no usable composite encoder %u", id);
+    return nullptr;
+  }
   default:
     LOG_ERR("no encoder kind %u", kind);
     return nullptr;
@@ -279,6 +298,11 @@ bool encoder_unchanged(uint8_t kind, uint8_t id)
   if (kind == ENCODER_ROBOMASTER_ROTOR) {
     return motor_unchanged(MOTOR_ROBOMASTER, id);
   }
+#if defined(CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER)
+  if (kind == ENCODER_COMPOSITE) {
+    return composite_encoder::unchanged(id);
+  }
+#endif
   if (kind != ENCODER_AMT21) {
     return true;
   }
