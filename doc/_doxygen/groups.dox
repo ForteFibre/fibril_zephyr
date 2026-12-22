@@ -11,6 +11,10 @@
  * @ingroup encoder_interface
  * @brief Diagnostics specific to the Same Sky AMT21x driver
  *
+ * @defgroup encoder_vernier Vernier encoder driver
+ * @ingroup encoder_interface
+ * @brief Diagnostics specific to the vernier encoder driver
+ *
  * @defgroup imu_interface IMU driver class
  * @brief Inertial measurement unit and attitude sensor interface
  *

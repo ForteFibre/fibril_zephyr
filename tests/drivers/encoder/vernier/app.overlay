@@ -1,0 +1,41 @@
+/ {
+	pinion_a: pinion-a {
+		compatible = "vnd,encoder";
+	};
+
+	pinion_b: pinion-b {
+		compatible = "vnd,encoder";
+	};
+
+	/* Coprime: 323 teeth, 6.09 revolutions. */
+	vernier: vernier-coprime {
+		compatible = "fibril,vernier-encoder";
+		inputs = <&pinion_a &pinion_b>;
+		input-teeth = <17 19>;
+		gear-teeth = <53>;
+	};
+
+	/* Common factor of 2: 312 teeth, 1.86 revolutions. */
+	vernier_even: vernier-even {
+		compatible = "fibril,vernier-encoder";
+		inputs = <&pinion_a &pinion_b>;
+		input-teeth = <24 26>;
+		gear-teeth = <168>;
+	};
+
+	vernier_inverted: vernier-inverted {
+		compatible = "fibril,vernier-encoder";
+		inputs = <&pinion_a &pinion_b>;
+		input-teeth = <17 19>;
+		gear-teeth = <53>;
+		invert-direction;
+	};
+
+	vernier_offset: vernier-offset {
+		compatible = "fibril,vernier-encoder";
+		inputs = <&pinion_a &pinion_b>;
+		input-teeth = <17 19>;
+		gear-teeth = <53>;
+		input-zero-counts = <3000 12000>;
+	};
+};

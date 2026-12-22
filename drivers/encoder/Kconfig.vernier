@@ -1,0 +1,9 @@
+config ENCODER_VERNIER
+	bool "Vernier encoder"
+	default y
+	depends on DT_HAS_FIBRIL_VERNIER_ENCODER_ENABLED
+	help
+	  Combine two single-turn absolute encoders, on pinions with different
+	  tooth counts that mesh with one gear, into an encoder class device
+	  that knows the gear's position over several revolutions from the
+	  moment it is powered.
