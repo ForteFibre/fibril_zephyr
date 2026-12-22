@@ -444,6 +444,12 @@ static int odrive_send(
                                          odrive_tx_done, ctx)
                                      : -EIO;
 
+    if (sent == -ENETDOWN) {
+      /* Stopped behind the driver's back (a bitrate change that could not
+       * restart it); the retry starts it again. */
+      bus->started[i] = false;
+    }
+
     if (sent != 0) {
       *refused |= BIT(i);
       ret = sent;

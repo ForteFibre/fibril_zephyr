@@ -54,6 +54,15 @@ static const struct device * const rm_encoders[] = {DEV_LIST(robomaster_encoders
 static const struct device * const qdec_ports[] = {DEV_LIST(qdec_ports)};
 static const struct device * const actuator_cans[] = {DEV_LIST(actuator_cans)};
 
+#if DT_INST_NODE_HAS_PROP(0, actuator_cans)
+#define DT_BITRATE_BY_IDX(node_id, prop, idx) \
+  DT_PROP_OR(DT_PHANDLE_BY_IDX(node_id, prop, idx), bitrate, CONFIG_CAN_DEFAULT_BITRATE),
+
+/* The rate each actuator controller was started at, in actuator_cans order. */
+static const uint32_t actuator_can_dt_bitrates[] = {
+  DT_INST_FOREACH_PROP_ELEM(0, actuator_cans, DT_BITRATE_BY_IDX)};
+#endif
+
 static constexpr uint8_t rm_count = ARRAY_SIZE(rm_motors) - 1U;
 static constexpr uint8_t qdec_count = ARRAY_SIZE(qdec_ports) - 1U;
 
@@ -167,12 +176,23 @@ namespace device_table
  * The actuator controllers' bitrate. Their drivers started them at boot, at
  * the devicetree's, and nothing is on them yet: the actuators are assigned
  * only after this. A controller that refuses the rate keeps the old one.
+ *
+ * A controller already at the rate is left running. One that is stopped and
+ * then will not start (MCAN times out leaving init mode while RX stays
+ * dominant, as with the actuators' power cut) is left to its driver: the
+ * first frame it refuses with -ENETDOWN makes the driver start it again.
  */
 static void settle_actuator_cans(uint32_t bitrate)
 {
   for (uint8_t i = 0; actuator_cans[i] != nullptr; i++) {
 #if DT_INST_NODE_HAS_PROP(0, actuator_cans)
     const struct device * dev = actuator_cans[i];
+
+    if (actuator_can_dt_bitrates[i] == bitrate) {
+      LOG_INF("%s at %u bit/s", dev->name, bitrate);
+      continue;
+    }
+
     int ret = can_stop(dev);
 
     if ((ret != 0) && (ret != -EALREADY)) {

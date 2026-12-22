@@ -122,7 +122,10 @@ types:
       # The limits the actuator enforces on itself, on the motor side:
       # [current A, torque Nm, velocity rad/s]. 0 takes the model's. Each is
       # clamped to the model's, so no value here exceeds what the actuator is
-      # rated for. A DUTY target of 1.0 is the current limit.
+      # rated for. A DUTY target of 1.0 is the current limit, so with the
+      # default it is the model's peak current: 11 A on an RS05, not its
+      # 2.4 A rated current that the devicetree's max-current-ma used to
+      # give. A joint that relied on that gives [2.4, 0, 0] here.
       limits:
         type: f32
         len: 3

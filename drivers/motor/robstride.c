@@ -662,6 +662,12 @@ static int robstride_motor_send_ctx(
 
     const int sent = can_send(bus_config->can_devs[i], frame, K_NO_WAIT, robstride_tx_done, ctx);
 
+    if (sent == -ENETDOWN) {
+      /* Stopped behind the driver's back (a bitrate change that could not
+       * restart it); the retry starts it again. */
+      bus->started[i] = false;
+    }
+
     if (sent != 0) {
       /*
        * Every controller addressed here has to take the frame. While the motor

@@ -444,12 +444,13 @@ adapter の状態機械（キャリブレーション、closed loop、IDLE を�
 | --- | --- | --- |
 | `robstrideN/can_id` | u8 | アクチュエータの CAN ID（1〜127）。255 が未接続で、インスタンスは無効になる |
 | `robstrideN/model` | u8 | 1 が RS00、2 が RS05 |
-| `robstrideN/limits` | f32 × 3 | アクチュエータが守る上限。モータ側の [電流 A、トルク Nm、速度 rad/s]。0 は型番の値。どれも型番の値で切る。DUTY 1.0 は電流の上限になる。運転中にも変えられる |
+| `robstrideN/limits` | f32 × 3 | アクチュエータが守る上限。モータ側の [電流 A、トルク Nm、速度 rad/s]。0 は型番の値。どれも型番の値で切る。DUTY 1.0 は電流の上限になる（既定ではピーク電流。RS05 は 11 A）。運転中にも変えられる |
 | `odriveN/node_id` | u8 | ODrive の node_id（0〜62）。255 が未接続。63 は未設定の ODrive の値なので断る |
 | `odriveN/motor_thermistor` | bool | モータのサーミスタをつないで設定してあるか。無いと、モータの温度を feedback に出さない |
 | `devices/actuator_can/bitrate` | u32 | アクチュエータのポート（`actuator-cans`）のビットレート（bit/s）。125000、250000、500000、1000000。機器の側もこれに合わせる |
 
 - 同じ `can_id` か `node_id` を 2 つのインスタンスが指したら、2 つとも無効にする。
+- `limits` の既定 `[0, 0, 0]` では、DUTY 1.0 が型番のピーク電流（RS05 は 11 A）になる。devicetree の `max-current-ma` で定格の 2.4 A を与えていた RS05 は、`limits: [2.4, 0, 0]` を与えないと、同じ DUTY で 4.6 倍の電流になる。
 - 名前空間はデプロイ snippet の `fcan-ns` で決まる（`miniv4-actuators` は `robstride{i}` と `odrive{i}`、rc26 は `motor{i}`）。
 
 ```yaml

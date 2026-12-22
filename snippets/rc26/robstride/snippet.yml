@@ -8,6 +8,11 @@
 #
 # Which actuators are on the bus is the RobstrideMotor parameters can_id,
 # model and limits (doc/apps.md); nothing in the image names one.
+#
+# The RS05 used to get max-current-ma = <2400> here, its 2.4 A rated
+# current, as the full scale of a DUTY target. limits defaults to the
+# model's 11 A peak, so the bridge's parameter file gives each RS05
+# limits: [2.4, 0, 0] to keep DUTY 1.0 at 2.4 A.
 
 name: rc26-robstride
 
