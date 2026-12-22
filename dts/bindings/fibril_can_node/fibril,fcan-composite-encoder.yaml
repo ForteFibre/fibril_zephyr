@@ -1,0 +1,34 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Encoders made of two others, exposed on the CAN bus as the schema's
+  CompositeEncoder block type (doc/adr/0030-composite-encoder-block.md).
+
+  This node is what puts CompositeEncoder on the bus. It names no encoder:
+  every instance up to CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER_MAX is on the
+  bus, and each one's parameters pick its two inputs from the
+  fibril,fcan-devices node and say how to combine them. An instance whose
+  parameters name nothing is left disabled and does not reach ROS.
+
+    fcan_composite_encoder: fcan-composite-encoder {
+        compatible = "fibril,fcan-composite-encoder";
+        fcan-ns = "composite_encoder{i}";
+        status = "okay";
+    };
+
+  A second node is a build error, as for every block type.
+
+compatible: "fibril,fcan-composite-encoder"
+
+include: base.yaml
+
+properties:
+  fcan-ns:
+    type: string
+    required: true
+    description: |
+      The instance namespace on the bus, which becomes the ROS name prefix.
+      `{i}` expands to the instance index, which is also the encoder/id other
+      block types refer to the instance by. The `{i}` may be left out only
+      when CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER_MAX is 1.

@@ -3,7 +3,8 @@
 #
 # A RoboMaster Mini V4 as the motor driver CanMotorMbed used to be: up to
 # eight RoboMaster motors, each closed around its own rotor angle, a quadrature
-# input or an AMT21x absolute encoder, exposed as MdMotor. Layered on a
+# input, an AMT21x absolute encoder or a vernier pair of them, exposed as
+# MdMotor. Layered on a
 # transport snippet:
 #
 #   west build -b fibril_robomaster_miniv4 apps/node -S miniv4-can -S miniv4-md

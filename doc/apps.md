@@ -173,8 +173,8 @@ snippets/common/md/                    MdMotor の役割。基板によらず *-
 
 snippets/miniv4/md/
 ├── snippet.yml                        ../../common/md/md.conf と md.conf を append する
-├── md.conf                            CONFIG_UART_ASYNC_API と AMT21 の実行時の枠
-└── fibril_robomaster_miniv4.overlay   fcan_devices ノード（RoboMaster 1〜8、ENC0〜5、AMT21 のバス）と md_motor ノード
+├── md.conf                            CONFIG_UART_ASYNC_API と AMT21、バーニアの実行時の枠
+└── fibril_robomaster_miniv4.overlay   fcan_devices ノード（RoboMaster 1〜8、ENC0〜5、AMT21 のバス）、composite_encoder ノード、md_motor ノード
 
 snippets/miniv4/adc/
 ├── snippet.yml
@@ -340,6 +340,7 @@ RAM の少ない基板では、デプロイ snippet の `.conf` でこれを下�
 | `Solenoid` | `fibril,fcan-solenoid` | GPIO の電磁弁。Service で開閉し、状態を publish する |
 | `RobstrideMotor` | `fibril,fcan-robstride` | RobStride アクチュエータ。指令、feedback、診断、再ゼロ |
 | `MdMotor` | `fibril,fcan-md-motor` | エンコーダで閉ループにした電流指令のモータ。CanMotorMbed の後継 |
+| `CompositeEncoder` | `fibril,fcan-composite-encoder` | 2 つのエンコーダから作る 1 つのエンコーダ（バーニア）。`MdMotor` から参照する。下の「合成エンコーダ（CompositeEncoder）」 |
 | `AdcPort` | `fibril,fcan-adc-port` | `MdMotor` のキャリブレーションが見る入力。ADC のチャネルか、モータが報告する電流 |
 | `ODriveMotor` | `fibril,fcan-odrive` | ODrive の軸。`fibril_odrive_adapter` の後継。指令、feedback、診断。下の「ODrive（ODriveMotor）」 |
 | `Odometry` | `fibril,fcan-odometry` | 接地エンコーダ 2 本とジャイロ。PCMainFW が自己位置推定のために送っていた値。下の「自己位置推定の入力（Odometry）」 |
@@ -390,7 +391,7 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 | `devices/amt21/multiturn` | bool × 8 | 同じ添字の AMT21x が回転数を数えるか |
 | `devices/amt21/centered` | bool × 8 | 1 回転型の AMT21x で、起動したときの位置を、エンコーダの 0 から ±半回転で読む。立てないと 0〜1 回転で読む。`multiturn` とは一緒に立てられない |
 | `motorN/motor/kind`、`motorN/motor/id` | u8 | 1 が RoboMaster で、id は ESC ID。255 が未接続 |
-| `motorN/encoder/kind`、`motorN/encoder/id` | u8 | 1 が RoboMaster のロータ角（id は ESC ID）、2 が直交エンコーダ入力（id はポート、ENC0 が 0）、3 が AMT21x（id はアドレス）。255 が未接続 |
+| `motorN/encoder/kind`、`motorN/encoder/id` | u8 | 1 が RoboMaster のロータ角（id は ESC ID）、2 が直交エンコーダ入力（id はポート、ENC0 が 0）、3 が AMT21x（id はアドレス）、4 が合成エンコーダ（id は `composite_encoderN` の N）。255 が未接続 |
 | `motorN/encoder/invert` | bool | エンコーダだけを反転する。`invert` は指令と feedback とエンコーダをまとめて反転する |
 | `motorN/encoder/offset` | f32 | 原点。位置は `encoder/gain` × カウント（反転の後）から、この値を引いたものになる。接続の param ではないので運転中にも変えられるが、位置が飛ぶので、位置を作り直したときと同じく閉ループは DUTY 0 に落ちる |
 
@@ -419,6 +420,46 @@ ROS 側は ros2_can_toolbox の `can_md_controller` に寄せてあり、メッ�
 - モータが未接続のインスタンスは、無効にして ROS に出さない。エンコーダが未接続のインスタンスは、DUTY の指令だけで動く（速度と位置は閉じるものが無いので DUTY 0 に落ちる）。
 - 誤った参照（機器表に無い、範囲の外、ビルドに無いポート）と、同じモータを 2 つのインスタンスで参照したものは、無効にしてログに理由を出す。エンコーダを共有するインスタンスは 1 つの群で、群の 1 つが誤っていれば群の全部を無効にする。
 - `adc/port` の 255（自分のポート）は、RoboMaster なら ESC ID − 1 のポートを指す。`miniv4-adc` のポート N − 1 は ESC ID N のトルクである。
+
+### 合成エンコーダ（CompositeEncoder）
+
+`CompositeEncoder` は、2 つのエンコーダから 1 つの位置を作り、`MdMotor` がほかのエンコーダと同じように参照できるようにする。
+今あるのはバーニアで、原理と歯数の選び方は [doc/drivers/vernier.md](drivers/vernier.md)、判断の理由は [ADR 0030](adr/0030-composite-encoder-block.md) にある。
+
+| param | 型 | 意味 |
+| --- | --- | --- |
+| `composite_encoderN/kind` | u8 | 1 が合成しない（入力 0 をそのまま出す）、2 がバーニア。255 が使わない。3（冗長）は番号だけで、指定すると無効になる |
+| `composite_encoderN/input/kind`、`composite_encoderN/input/id` | u8 × 2 | 入力 0 と 1 の参照。`motorN/encoder/kind`、`motorN/encoder/id` と同じ番号。4（合成エンコーダ）は使えない |
+| `composite_encoderN/vernier/input_teeth` | u16 × 2 | 入力 0 と 1 が付いているピニオンの歯数 |
+| `composite_encoderN/vernier/gear_teeth` | u16 | 2 つのピニオンが噛み合う大ギヤの歯数。位置はこのギヤのもの |
+| `composite_encoderN/vernier/input_zero` | f32 × 2 | 大ギヤが零点にあるときの、各入力の角度（回転、-1〜1） |
+| `composite_encoderN/vernier/max_mismatch` | f32 | 2 つの入力の食い違いの許容（大ギヤの歯、0.001〜0.5） |
+
+```yaml
+# bridge の param ファイルの例。AMT21x の 0x10 = 16 を 17 歯、0x14 = 20 を 19 歯の
+# ピニオンに付け、53 歯の大ギヤの角度で ID 2 の M2006 を閉じる。
+/fibril_can_bridge:
+  ros__parameters:
+    md_controller0:
+      devices:
+        robomaster: { motor: [0, 2, 0, 0, 0, 0, 0, 0] }
+        amt21:
+          address: [16, 20, 255, 255, 255, 255, 255, 255]
+      composite_encoder0:
+        kind: 2
+        input: { kind: [3, 3], id: [16, 20] }
+        vernier:
+          input_teeth: [17, 19]
+          gear_teeth: 53
+          input_zero: [0.0, 0.0]
+      motor0:
+        motor: { kind: 1, id: 2 }
+        encoder: { kind: 4, id: 0, gain: 9.587379924285257e-05 }  # 2π/65536 rad
+```
+
+- バーニアの位置は、大ギヤ 1 回転で 65536 カウントである。
+- param はすべて接続の param で、変えたらスレーブを再起動する。誤りがあるインスタンスと、それを参照する `MdMotor` は無効になり、ログに理由が出る。
+- `diagnostics`（`fibril_control_msgs/msg/CompositeEncoderDiagnostics`）を 10 Hz で送る。零点は、大ギヤを零点に合わせたときの `input_angle` を `vernier/input_zero` に書いて合わせる。続けて範囲を往復させ、`mismatch` の最大と最小の中央が m 歯なら、`input_zero` の 2 つ目に -m /（入力 1 の歯数）を足す。
 
 ### ODrive（ODriveMotor）
 

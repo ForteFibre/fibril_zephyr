@@ -473,4 +473,113 @@ ZTEST(vernier, test_diagnostics_refuse_another_encoder)
 	zassert_equal(vernier_clear_diagnostics(PINION_A), -EINVAL);
 }
 
+#if CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS > 0
+
+/* Slots keep their inputs until a restart, so each test has one of its own. */
+enum {
+	SLOT_WORKS,
+	SLOT_REFUSED,
+	SLOT_ZERO,
+};
+
+static struct vernier_slot_config slot_config(void)
+{
+	return (struct vernier_slot_config){
+		.inputs = {PINION_A, PINION_B},
+		.input_teeth = {17, 19},
+		.gear_teeth = 53,
+		.max_mismatch_millitooth = 250,
+		.confirm_samples = CONFIRM_SAMPLES,
+	};
+}
+
+ZTEST(vernier, test_a_slot_reads_like_a_devicetree_node_once_assigned)
+{
+	const struct device *slot = vernier_slot(SLOT_WORKS);
+	const struct vernier_slot_config config = slot_config();
+	struct encoder_feedback fb;
+	struct encoder_feedback expected;
+
+	zassert_not_null(slot);
+	zassert_true(device_is_ready(slot));
+	zassert_equal(settle(slot, 100.0, &fb), -ENODATA);
+	zassert_false(fb.online);
+	zassert_equal(encoder_set_position(slot, 0), -ENODATA);
+	zassert_equal(encoder_set_zero(slot), -ENODATA);
+	zassert_equal(encoder_reset(slot), -ENODATA);
+
+	zassert_ok(vernier_slot_assign(slot, &config));
+	power_up(100.0);
+	zassert_ok(settle(slot, 100.0, &fb));
+	zassert_within(fb.position, counts(100.0, 53), TOLERANCE);
+
+	zassert_ok(settle(VERNIER, 100.0, &expected));
+	zassert_equal(fb.position, expected.position);
+
+	zassert_equal(vernier_slot_assign(slot, &config), -EALREADY);
+}
+
+ZTEST(vernier, test_a_refused_slot_can_still_be_assigned)
+{
+	const struct device *slot = vernier_slot(SLOT_REFUSED);
+	struct vernier_slot_config config;
+
+	config = slot_config();
+	config.inputs[1] = config.inputs[0];
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.inputs[1] = NULL;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.input_teeth[1] = 34;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.gear_teeth = 0;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.input_zero_counts[0] = INPUT_SPAN;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.max_mismatch_millitooth = 501;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	config.confirm_samples = 0;
+	zassert_equal(vernier_slot_assign(slot, &config), -EINVAL);
+
+	config = slot_config();
+	zassert_equal(vernier_slot_assign(VERNIER, &config), -EINVAL);
+	zassert_ok(vernier_slot_assign(slot, &config));
+}
+
+ZTEST(vernier, test_a_slot_takes_the_zero_of_its_inputs)
+{
+	const struct device *slot = vernier_slot(SLOT_ZERO);
+	struct vernier_slot_config config = slot_config();
+	struct encoder_feedback fb;
+
+	config.input_zero_counts[0] = 3000;
+	config.input_zero_counts[1] = 12000;
+	zassert_ok(vernier_slot_assign(slot, &config));
+
+	sim_a.zero = 3000;
+	sim_b.zero = 12000;
+	power_up(-40.0);
+	zassert_ok(settle(slot, -40.0, &fb));
+	zassert_within(fb.position, counts(-40.0, 53), TOLERANCE);
+}
+
+ZTEST(vernier, test_there_are_as_many_slots_as_configured)
+{
+	zassert_not_null(vernier_slot(CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS - 1));
+	zassert_is_null(vernier_slot(CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS));
+}
+
+#endif /* CONFIG_ENCODER_VERNIER_RUNTIME_SLOTS > 0 */
+
 ZTEST_SUITE(vernier, NULL, NULL, before, NULL, NULL);

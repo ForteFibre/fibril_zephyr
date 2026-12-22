@@ -40,6 +40,8 @@ enum encoder_kind : uint8_t {
   ENCODER_ROBOMASTER_ROTOR = 1,
   ENCODER_QDEC = 2,
   ENCODER_AMT21 = 3,
+  /** A CompositeEncoder instance; the ID is its index. */
+  ENCODER_COMPOSITE = 4,
 };
 
 /** A motor a reference resolved to. */

@@ -1,0 +1,25 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+config FIBRIL_CAN_NODE_COMPOSITE_ENCODER
+	bool
+	default y
+	depends on DT_HAS_FIBRIL_FCAN_COMPOSITE_ENCODER_ENABLED
+	select ENCODER
+	help
+	  Compiled whenever the devicetree has a fibril,fcan-composite-encoder
+	  node, which is also what puts CompositeEncoder instances into the
+	  schema. The inputs come from the fibril,fcan-devices node, picked by
+	  parameters at start-up.
+
+config FIBRIL_CAN_NODE_COMPOSITE_ENCODER_MAX
+	int "CompositeEncoder instances to allocate for"
+	default 4
+	range 1 16
+	depends on FIBRIL_CAN_NODE_COMPOSITE_ENCODER
+	help
+	  The schema's max_count for CompositeEncoder, and the number of
+	  instances the node announces. ENCODER_VERNIER_RUNTIME_SLOTS must be
+	  at least this, so that every instance can be a vernier.
+
+	  4 pairs up the eight AMT21 encoders the Devices table holds.

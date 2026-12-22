@@ -1,0 +1,65 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# One encoder made of two, picked by parameters at start-up
+# (doc/adr/0030-composite-encoder-block.md). Paired with composite_encoder.cpp.
+# Other block types refer to instance N as encoder/kind 4, encoder/id N.
+#
+# The parameters are read once, when the master settles the connection
+# (CONFIGURE). A later PARAM_SET that changes a value is refused; new values
+# take a restart.
+
+types:
+  CompositeEncoder:
+    params:
+      # How the inputs become one encoder: 255 unused, 1 none (input 0 as it
+      # is), 2 vernier, 3 redundant (not implemented, refused). The numbers
+      # are never reused.
+      kind: { type: u8, default: 255 }
+
+      # The two inputs, as in MdMotor's encoder/kind and encoder/id. Another
+      # composite encoder cannot be an input. Kind 1 uses entry 0 only.
+      input/kind: { type: u8, len: 2, default: [255, 255] }
+      input/id: { type: u8, len: 2, default: [255, 255] }
+
+      # Teeth of the pinions the two inputs are on, and of the gear both mesh
+      # with. The position is the gear's, 65536 counts per revolution.
+      vernier/input_teeth: { type: u16, len: 2, default: [0, 0] }
+      vernier/gear_teeth: { type: u16, default: 0 }
+      # What each input reads while the gear is at its zero, in revolutions of
+      # that input, positive the way its reading increases. A value and the
+      # same value plus one revolution mean the same.
+      vernier/input_zero:
+        type: f32
+        len: 2
+        default: [0.0, 0.0]
+        min: [-1.0, -1.0]
+        max: [1.0, 1.0]
+      # The largest disagreement between the two inputs that is accepted, in
+      # gear teeth. A sample beyond it is dropped.
+      vernier/max_mismatch: { type: f32, default: 0.25, min: 0.001, max: 0.5 }
+
+    topics:
+      # What bring-up needs to set the zero and to see how much margin the
+      # mechanism has left. 10 Hz, so that a slow sweep over the range shows
+      # the spread of `mismatch`.
+      diagnostics:
+        dir: s2m
+        period_us: 100000
+        fields:
+          is_ready: bool
+          # Whether each input answers, and its single-turn reading in
+          # revolutions, before vernier/input_zero.
+          input_online: { type: bool, len: 2 }
+          input_angle: { type: f32, len: 2 }
+          # Revolutions of the composite encoder, the gear's for a vernier.
+          # NaN when the encoder has no single-turn resolution to count
+          # revolutions with (kind 1 on a quadrature input).
+          position: f32
+          # Vernier only, 0 otherwise. In gear teeth, input 0 minus input 1;
+          # max_mismatch is the largest magnitude since boot.
+          mismatch: f32
+          max_mismatch: f32
+          mismatch_rejects: u32
+          revolution_rejects: u32
+        ros: { type: fibril_control_msgs/msg/CompositeEncoderDiagnostics }

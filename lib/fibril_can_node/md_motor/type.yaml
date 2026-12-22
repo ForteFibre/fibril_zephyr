@@ -107,8 +107,8 @@ types:
       motor/id: { type: u8, default: 255 }
       # encoder/kind: 1 a RoboMaster's rotor angle (encoder/id is the ESC's
       # ID), 2 a quadrature input (the port, 0 for ENC0), 3 an AMT21 (its
-      # node address, as in 0x54). 255 not connected: the instance takes
-      # DUTY only.
+      # node address, as in 0x54), 4 a composite encoder (the N of
+      # composite_encoderN). 255 not connected: the instance takes DUTY only.
       encoder/kind: { type: u8, default: 255 }
       encoder/id: { type: u8, default: 255 }
       # Flips the encoder alone, for one whose counts run against the motor's
