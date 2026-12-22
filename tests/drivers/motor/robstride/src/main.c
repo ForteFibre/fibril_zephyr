@@ -59,8 +59,10 @@
 #define POSITION_MAX 12.56637F
 
 /* Long enough for the driver to work through every handshake step, with each
- * batch of writes read back, but shorter than the running timeout. */
-#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 16)
+ * batch of writes read back, but shorter than the running timeout. A batch is
+ * at most CONFIG_MOTOR_ROBSTRIDE_TX_QUEUE_FRAMES frames, and native_sim's
+ * 10 ms tick runs a 5 ms interval every 10 ms. */
+#define HANDSHAKE_MS (CONFIG_MOTOR_ROBSTRIDE_TX_INTERVAL_MS * 32)
 BUILD_ASSERT(HANDSHAKE_MS < CONFIG_MOTOR_ROBSTRIDE_RUNNING_TIMEOUT_MS);
 
 /* Lower priority than the test thread, so answering the reader below does not
@@ -97,11 +99,20 @@ static struct can_frame captured[CAPTURE_MAX];
 static size_t captured_count;
 static can_rx_callback_t rx_callback;
 static void * rx_user_data;
-static struct can_filter rx_filter;
+static struct can_filter rx_filters[2];
+static size_t rx_filter_count;
 
 /* Makes can_send() refuse the way a controller with a full transmit queue
  * does, for the tests that check what the driver does with the refusal. */
 static atomic_t send_fails;
+
+/* Gives the fake controller a transmit queue of this many frames that empties
+ * only when the millisecond turns, the way an STM32 FDCAN with its three
+ * buffers refuses a burst queued faster than the bus takes it. 0 is no queue. */
+static atomic_t tx_queue_frames;
+static atomic_t tx_queue_refused;
+static int64_t tx_queue_ms;
+static size_t tx_queue_used;
 
 /* Makes can_send() accept the frame and then report that it never reached the
  * wire, the way a controller on a bus that nobody acknowledges does. */
@@ -186,12 +197,15 @@ static int test_fake_can_add_rx_filter(
 
   rx_callback = callback;
   rx_user_data = user_data;
-  rx_filter = *filter;
+  if (rx_filter_count < ARRAY_SIZE(rx_filters)) {
+    rx_filters[rx_filter_count++] = *filter;
+  }
 
   return 1;
 }
 
 static void inject(uint8_t type, uint8_t aux_high, uint8_t motor_id, const uint8_t data[8]);
+static void inject_get_id_reply(uint8_t motor_id);
 static void inject_feedback_in_state(
   uint8_t motor_id, enum robstride_run_state run_state, uint16_t position, uint16_t velocity,
   uint16_t torque, int16_t temperature);
@@ -279,6 +293,22 @@ static int test_fake_can_send(
 
   if (atomic_get(&send_fails) != 0) {
     return -EAGAIN;
+  }
+
+  if (atomic_get(&tx_queue_frames) != 0) {
+    const int64_t now = k_uptime_get();
+
+    if (now != tx_queue_ms) {
+      tx_queue_ms = now;
+      tx_queue_used = 0;
+    }
+
+    if (tx_queue_used >= (size_t)atomic_get(&tx_queue_frames)) {
+      atomic_inc(&tx_queue_refused);
+      return -EAGAIN;
+    }
+
+    tx_queue_used++;
   }
 
   if (captured_count < CAPTURE_MAX) {
@@ -435,6 +465,22 @@ static void inject(uint8_t type, uint8_t aux_high, uint8_t motor_id, const uint8
   rx_callback(test_can, &frame, rx_user_data);
 }
 
+/* A RobStride answers a get-ID with 0xFE in the low byte, not the master's
+ * identifier, and its 64-bit MCU id as data (seen on an RS00, 2026-10-30:
+ * 000003FE for id 3). */
+static void inject_get_id_reply(uint8_t motor_id)
+{
+  struct can_frame frame = {
+    .id = ((uint32_t)TYPE_GET_ID << 24) | ((uint32_t)motor_id << 8) | 0xFEU,
+    .dlc = can_bytes_to_dlc(8U),
+    .flags = CAN_FRAME_IDE,
+    .data = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88},
+  };
+
+  zassert_not_null(rx_callback, "driver never registered an RX filter");
+  rx_callback(test_can, &frame, rx_user_data);
+}
+
 /* Bits 23..22 of the identifier carry the run state, bits 21..16 the error. */
 #define RUN_STATE_RUNNING (ROBSTRIDE_RUN_STATE_RUNNING << 6)
 
@@ -481,6 +527,8 @@ static void before_each(void * fixture)
   fake_can_add_rx_filter_fake.custom_fake = test_fake_can_add_rx_filter;
 
   atomic_set(&send_fails, 0);
+  atomic_set(&tx_queue_frames, 0);
+  atomic_set(&tx_queue_refused, 0);
   atomic_set(&send_completes_with_error, 0);
   atomic_set(&send_swallows_completion, 0);
   atomic_set(&send_defers_completion, 0);
@@ -503,9 +551,30 @@ ZTEST_SUITE(robstride_motor, NULL, NULL, before_each, NULL, NULL);
 
 ZTEST(robstride_motor, test_rx_filter_matches_extended_frames_addressed_to_the_master)
 {
-  zassert_true((rx_filter.flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
-  zassert_equal(rx_filter.mask, 0xFFU, "filter must key on the host byte only");
-  zassert_equal(rx_filter.id, TEST_MASTER_ID, "filter must key on the configured master ID");
+  zassert_true(rx_filter_count >= 2U, "one filter for the master, one for get-ID replies");
+  zassert_true((rx_filters[0].flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
+  zassert_equal(rx_filters[0].mask, 0xFFU, "filter must key on the host byte only");
+  zassert_equal(rx_filters[0].id, TEST_MASTER_ID, "filter must key on the configured master ID");
+}
+
+ZTEST(robstride_motor, test_rx_filter_passes_get_id_replies_addressed_to_0xfe)
+{
+  const uint32_t reply = ((uint32_t)TYPE_GET_ID << 24) | ((uint32_t)TEST_MOTOR4_ID << 8) | 0xFEU;
+  const uint32_t probe = ((uint32_t)TYPE_GET_ID << 24) | (TEST_MASTER_ID << 8) | TEST_MOTOR4_ID;
+
+  zassert_true((rx_filters[1].flags & CAN_FILTER_IDE) != 0U, "filter must accept extended IDs");
+  zassert_equal(reply & rx_filters[1].mask, rx_filters[1].id, "a get-ID reply must pass");
+  zassert_not_equal(probe & rx_filters[1].mask, rx_filters[1].id, "our own probe must not pass");
+}
+
+ZTEST(robstride_motor, test_a_get_id_frame_with_the_master_byte_is_not_a_reply)
+{
+  struct motor_feedback feedback;
+  uint8_t data[8] = {0};
+
+  inject(TYPE_GET_ID, 0U, TEST_MOTOR4_ID, data);
+  (void)motor_get_feedback(motor4, &feedback);
+  zassert_false(feedback.online, "a get-ID reply carries 0xFE, not the master's id");
 }
 
 ZTEST(robstride_motor, test_set_output_takes_current_in_a_and_velocity_in_rad_s)
@@ -613,6 +682,20 @@ ZTEST(robstride_motor, test_handshake_reads_back_the_limits_then_sets_the_target
  * a mode has values of its own is state that outlives a test, so splitting
  * them would make them depend on the execution order.
  */
+ZTEST(robstride_motor, test_two_motors_on_one_controller_both_finish_the_handshake_without_overfilling_its_queue)
+{
+  /* The STM32 FDCAN's three transmit buffers. */
+  atomic_set(&tx_queue_frames, 3);
+
+  zassert_ok(motor_enable(motor0));
+  zassert_ok(motor_enable(motor1));
+  k_msleep(HANDSHAKE_MS * 2);
+
+  zassert_not_null(find_frame(TEST_MOTOR0_ID, TYPE_ENABLE, 0), "the first motor was never enabled");
+  zassert_not_null(find_frame(TEST_MOTOR1_ID, TYPE_ENABLE, 0), "the second motor was never enabled");
+  zassert_equal(atomic_get(&tx_queue_refused), 0, "the driver queued more than the controller holds");
+}
+
 ZTEST(robstride_motor, test_mode_params_are_written_only_once_the_application_sets_them_and_again_after_a_fault)
 {
   zassert_ok(robstride_set_current(motor0, 1.0F));
@@ -778,9 +861,8 @@ ZTEST(robstride_motor, test_feedback_is_unavailable_until_the_motor_answers)
 ZTEST(robstride_motor, test_a_motor_that_only_answered_a_probe_publishes_no_measurement)
 {
   struct motor_feedback feedback;
-  uint8_t data[8] = {0};
 
-  inject(TYPE_GET_ID, 0U, TEST_MOTOR4_ID, data);
+  inject_get_id_reply(TEST_MOTOR4_ID);
 
   zassert_equal(
     motor_get_feedback(motor4, &feedback), -EAGAIN,
@@ -793,13 +875,12 @@ ZTEST(robstride_motor, test_a_motor_that_only_answered_a_probe_publishes_no_meas
 ZTEST(robstride_motor, test_a_probe_reply_does_not_make_an_old_measurement_look_fresh)
 {
   struct motor_feedback feedback;
-  uint8_t data[8] = {0};
 
   inject_feedback(TEST_MOTOR0_ID, 1000U, 0U, 0U, 0);
   zassert_ok(motor_get_feedback(motor0, &feedback));
 
   k_msleep(60);
-  inject(TYPE_GET_ID, 0U, TEST_MOTOR0_ID, data);
+  inject_get_id_reply(TEST_MOTOR0_ID);
 
   zassert_equal(
     motor_get_feedback(motor0, &feedback), -EAGAIN,
@@ -1795,6 +1876,9 @@ ZTEST(robstride_motor, test_an_assigned_slot_completes_the_handshake_and_is_comm
     count_set_param(TEST_SLOT_ID, PARAM_IQ_REF) >= 2U,
     "the target goes before the enable and then as the command on every interval");
 
+  /* The simulated motor answers only the enable, which the wait above has
+   * left older than the feedback timeout. */
+  inject_feedback_in_state(TEST_SLOT_ID, ROBSTRIDE_RUN_STATE_RUNNING, 32767U, 32767U, 32767U, 250);
   zassert_ok(robstride_get_feedback(slot, &si), "the slot must take its motor's feedback");
   zassert_true(si.online);
   zassert_true(si.configured);

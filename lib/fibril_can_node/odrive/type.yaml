@@ -87,8 +87,8 @@ types:
 
       # What the adapter's diagnostic_updater showed, as a plain message;
       # diagnostic_msgs carries its values as a string map, which a fixed
-      # layout frame cannot fill. `state` is the adapter's state machine, in
-      # its order.
+      # layout frame cannot fill, so it has a type of its own. `state` is the
+      # adapter's state machine, in its order.
       diagnostics:
         dir: s2m
         period_us: 500000
@@ -104,3 +104,4 @@ types:
           bus_voltage: f32
           fet_temperature: f32
           motor_temperature: f32
+        ros: { type: fibril_control_msgs/msg/ODriveDiagnostics }

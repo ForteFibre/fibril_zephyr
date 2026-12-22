@@ -523,14 +523,14 @@ static bool apply_trajectory(uint8_t inst, const fcan_gen::mdmotor::trajectory &
   struct motor_state * s = &states[inst];
 
   if (!std::isfinite(point.positions[0]) || !std::isfinite(point.velocities[0]) ||
-      !std::isfinite(point.accelerations[0])) {
+      !std::isfinite(point.accelerations[0]) || !std::isfinite(point.effort[0])) {
     LOG_WRN("motor %u: non-finite trajectory point ignored", inst);
     return false;
   }
 
   s->control.set_position_speed(point.positions[0]);
   s->control.set_velocity_ff(point.velocities[0]);
-  s->control.set_duty_ff(s->accel_ff_gain * point.accelerations[0]);
+  s->control.set_duty_ff(s->accel_ff_gain * point.accelerations[0] + point.effort[0]);
   return true;
 }
 

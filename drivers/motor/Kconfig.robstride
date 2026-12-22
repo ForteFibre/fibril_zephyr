@@ -44,6 +44,21 @@ config MOTOR_ROBSTRIDE_TX_INTERVAL_MS
 	  reply to a command, so this also sets the feedback rate. Every motor
 	  needs its own frame, so the bus load grows with the motor count.
 
+config MOTOR_ROBSTRIDE_TX_QUEUE_FRAMES
+	int "Frames one controller takes per command interval"
+	default 3
+	range 2 32
+	help
+	  How many frames the transmit work hands one CAN controller in one
+	  interval. Frames are queued without waiting, so set this to what the
+	  controller's transmit queue holds; the STM32 FDCAN holds 3. Motors
+	  that do not fit wait for the next interval, and the motor served
+	  first rotates every interval. At least 2: changing the run mode
+	  sends a stop and the write together.
+
+	  With more motors on one controller than this, each is commanded on
+	  that fraction of the intervals.
+
 config MOTOR_ROBSTRIDE_PARAM_TIMEOUT_MS
 	int "Parameter read timeout in milliseconds"
 	default 50

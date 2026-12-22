@@ -132,20 +132,23 @@ types:
           value: f32
         ros: { type: fibril_control_msgs/msg/Target }
 
-      # A cascaded position target with velocity and acceleration
-      # feed-forward. The feed-forward lapses 100 ms after the last point, so
-      # a trajectory has to keep streaming.
+      # A cascaded position target with velocity and duty feed-forward. The
+      # duty feed-forward is accel_ff_gain x acceleration plus `effort`, a
+      # duty in the same direction as feedback.output, for a load the
+      # master knows such as gravity. Both lapse 100 ms after the last
+      # point, so a trajectory has to keep streaming, also while it holds.
       #
       # The bridge drops a message whose arrays are shorter than declared
-      # here, so every point must fill positions, velocities and
-      # accelerations, unlike can_md_controller where the last two were
-      # optional.
+      # here, so every point must fill positions, velocities, accelerations
+      # and effort (0 when there is no load to cancel), unlike
+      # can_md_controller where the last three were optional.
       trajectory:
         dir: m2s
         fields:
           positions: { type: f32, len: 1 }
           velocities: { type: f32, len: 1 }
           accelerations: { type: f32, len: 1 }
+          effort: { type: f32, len: 1 }
         ros: { type: trajectory_msgs/msg/JointTrajectoryPoint }
 
       # 100 Hz, the rate a CanMotorMbed bulk feedback was usually set to.
