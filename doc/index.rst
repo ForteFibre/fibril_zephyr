@@ -30,6 +30,7 @@ API リファレンスは Doxygen が別に生成する。
    :maxdepth: 1
    :caption: ボード
 
+   boards/fibril_can_led_r24_v2
    boards/fibril_canmotor_tourobo2023
    boards/fibril_robomaster_miniv1
    boards/fibril_robomaster_miniv3

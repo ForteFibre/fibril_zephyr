@@ -1,0 +1,109 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Board configuration for the Fibril CAN LED R24 V2, which drives three
+ * addressable LED strips. Pin assignments are taken from the mbed firmware's
+ * r24_v2 target, so that hardware built for that firmware works unmodified.
+ */
+
+/dts-v1/;
+#include <st/g4/stm32g431Xb.dtsi>
+#include <st/g4/stm32g431c(6-8-b)tx-pinctrl.dtsi>
+
+/ {
+	model = "Fibril CAN LED R24 V2";
+	compatible = "fibril,can-led-r24-v2";
+
+	chosen {
+		zephyr,console = &usart1;
+		zephyr,shell-uart = &usart1;
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+	};
+
+	aliases {
+		watchdog0 = &iwdg;
+	};
+};
+
+/* The mbed firmware ran from HSI, not from the 24 MHz crystal its target also
+ * describes, and that is the only clock this board is known to run on. HSI is
+ * 1 % at best, which is outside what CAN FD asks of a node, so move to HSE once
+ * the crystal is confirmed: div-m = <6> gives the same VCO input.
+ */
+&clk_hsi {
+	status = "okay";
+};
+
+/* Clocks the RNG. */
+&clk_hsi48 {
+	status = "okay";
+};
+
+/* VCO = 16 MHz / 4 * 80 = 320 MHz. PLL_Q is the FDCAN kernel clock and lands
+ * at its 80 MHz ceiling: 80 tq/bit at 1 Mbps, 16 tq/bit at 5 Mbps. PLL_R gives
+ * a 160 MHz SYSCLK, from which SPI divides down to the exact 2.5 MHz (/64) the
+ * strips' bit pattern is built on; 170 MHz would not.
+ */
+&pll {
+	div-m = <4>;
+	mul-n = <80>;
+	div-p = <2>;
+	div-q = <4>;
+	div-r = <2>;
+	clocks = <&clk_hsi>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(160)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <1>;
+	apb2-prescaler = <1>;
+};
+
+&usart1 {
+	pinctrl-0 = <&usart1_tx_pb6 &usart1_rx_pb7>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+};
+
+/* The only CAN port. Left disabled; the transport overlay sets the bitrate. */
+&fdcan1 {
+	clocks = <&rcc STM32_CLOCK(APB1, 25)>,
+		 <&rcc STM32_SRC_PLL_Q FDCAN_SEL(1)>;
+	pinctrl-0 = <&fdcan1_rx_pa11 &fdcan1_tx_pa12>;
+	pinctrl-names = "default";
+};
+
+/* The strips' data lines, one SPI each: only MOSI is wired. PB5 also reaches
+ * SPI1, which strip 0 already uses, so strip 2 has to be SPI3.
+ */
+&spi1 {
+	pinctrl-0 = <&spi1_mosi_pa7>;
+	pinctrl-names = "default";
+};
+
+&spi2 {
+	pinctrl-0 = <&spi2_mosi_pb15>;
+	pinctrl-names = "default";
+};
+
+&spi3 {
+	pinctrl-0 = <&spi3_mosi_pb5>;
+	pinctrl-names = "default";
+};
+
+&iwdg {
+	status = "okay";
+};
+
+/* fibril_can's boot_id decides which node survives an id collision and
+ * jitters T_listen, so two boards powering up together must not draw the
+ * same value.
+ */
+&rng {
+	status = "okay";
+};

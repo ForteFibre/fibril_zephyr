@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_FIBRIL_CAN_LED_R24_V2
+	select SOC_STM32G431XX

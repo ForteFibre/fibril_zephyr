@@ -1,0 +1,16 @@
+identifier: fibril_can_led_r24_v2
+name: Fibril CAN LED R24 V2
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 32
+flash: 128
+supported:
+  - gpio
+  - uart
+  - dma
+  - can
+  - spi
+vendor: fibril

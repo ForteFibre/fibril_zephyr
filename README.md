@@ -14,6 +14,7 @@ Zephyr のバージョンは `west.yml` で v4.4.1 に固定してある。
 
 | ボード | `west build -b` に渡す名前 | MCU | CAN | 文書 |
 | --- | --- | --- | --- | --- |
+| CAN LED R24 V2 | `fibril_can_led_r24_v2` | STM32G431CB（LQFP48） | FDCAN1 | [doc](boards/fibril/can_led_r24_v2/doc/index.rst) |
 | CanMotor Tourobo 2023 | `fibril_canmotor_tourobo2023` | STM32F407VG | MCP2517FD（SPI 外付け）1 本 | [doc](boards/fibril/canmotor_tourobo2023/doc/index.rst) |
 | RoboMaster Mini V1 | `fibril_robomaster_miniv1` | STM32G474VE | FDCAN1 | [doc](boards/fibril/robomaster_miniv1/doc/index.rst) |
 | RoboMaster Mini V3 | `fibril_robomaster_miniv3` | STM32G474ME（LQFP80） | FDCAN1 | [doc](boards/fibril/robomaster_miniv3/doc/index.rst) |
