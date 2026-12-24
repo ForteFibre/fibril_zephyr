@@ -114,6 +114,36 @@ tests:
     extra_args:
       - SNIPPET=rc26-mainair-usb;rc26-air;rc26-odom-wt901
 
+  app.node.miniv1_md:
+    platform_allow:
+      - fibril_robomaster_miniv1
+    integration_platforms:
+      - fibril_robomaster_miniv1
+    tags:
+      - fibril_can
+      - can
+      - motor
+      - encoder
+      - rs485
+    extra_args:
+      - SNIPPET=miniv1-can;miniv1-md
+
+  app.node.miniv1_usb_md:
+    platform_allow:
+      - fibril_robomaster_miniv1
+    integration_platforms:
+      - fibril_robomaster_miniv1
+    tags:
+      - fibril_can
+      - can
+      - hub
+      - usb
+      - motor
+      - encoder
+      - rs485
+    extra_args:
+      - SNIPPET=miniv1-usb;miniv1-md
+
   app.node.miniv4_md:
     platform_allow:
       - fibril_robomaster_miniv4

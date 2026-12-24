@@ -15,7 +15,7 @@ Zephyr のバージョンは `west.yml` で v4.4.1 に固定してある。
 | ボード | `west build -b` に渡す名前 | MCU | CAN | 文書 |
 | --- | --- | --- | --- | --- |
 | CanMotor Tourobo 2023 | `fibril_canmotor_tourobo2023` | STM32F407VG | MCP2517FD（SPI 外付け）1 本 | [doc](boards/fibril/canmotor_tourobo2023/doc/index.rst) |
-| RoboMaster Mini V1 | `fibril_robomaster_miniv1` | STM32G474VE | FDCAN1 | [doc](boards/fibril/robomaster_miniv1/doc/index.rst) |
+| RoboMaster Mini V1 / V2 | `fibril_robomaster_miniv1` | STM32G474VE | FDCAN1 / 2 / 3 | [doc](boards/fibril/robomaster_miniv1/doc/index.rst) |
 | RoboMaster Mini V3 | `fibril_robomaster_miniv3` | STM32G474ME（LQFP80） | FDCAN1 | [doc](boards/fibril/robomaster_miniv3/doc/index.rst) |
 | RoboMaster Mini V4 | `fibril_robomaster_miniv4` | STM32G474VE | FDCAN1 / 2 / 3 | [doc](boards/fibril/robomaster_miniv4/doc/index.rst) |
 | RC26 MainAir V01 | `fibril_rc26_mainair_v01` | STM32G474RE（LQFP64） | FDCAN2 / 3 | [doc](boards/fibril/rc26_mainair_v01/doc/index.rst) |
@@ -77,6 +77,9 @@ west flash
 | `rc26-main` | デプロイ | RC26 MainAir V01 | `rc26-air` の電磁弁と `rc26-robstride` のアクチュエータを、1 つのノード（`rc26_main0`）で駆動する |
 | `rc26-odom` | デプロイ | RC26 MainAir V01 | 接地エンコーダ 2 本（J11、J12）と R6093U（J25）を、自己位置推定の入力として出す（PCMainFW の後継）。`rc26-main`、`rc26-air`、`rc26-robstride` のどれにも重ねられる |
 | `rc26-odom-wt901` | デプロイ | RC26 MainAir V01 | `rc26-odom` の R6093U（J25）の代わりに、WT901（I2C、J26）を読む。`rc26-odom` とは重ねられない |
+| `miniv1-can` | トランスポート | RoboMaster Mini V1 / V2 | 外部 CAN（FDCAN1）に直接つなぐ |
+| `miniv1-usb` | トランスポート | RoboMaster Mini V1 / V2 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
+| `miniv1-md` | デプロイ | RoboMaster Mini V1 / V2 | `miniv4-md` と同じ役割。V2 で使える直交エンコーダ入力は ENC1 と ENC2 だけ |
 | `miniv4-can` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）に直接つなぐ |
 | `miniv4-usb` | トランスポート | RoboMaster Mini V4 | 外部 CAN（FDCAN1）を gs_usb で PC に見せ、自ノードを同じ論理バスに載せる。FDCAN1 には fibril_can のデバイスだけを繋ぐ |
 | `miniv4-md` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台までを、ロータ角、基板の qdec、RS485 の AMT21x、AMT21x の 2 個組（バーニア）のどれかで閉ループ制御する（CanMotorMbed の後継）。組み合わせは起動時の param で決める |

@@ -4,6 +4,9 @@
  * Board configuration for the Fibril RoboMaster Mini V1. Pin assignments are
  * taken from CanMotorMbed/src/targets/robomaster_miniv1 so that hardware built
  * for that firmware works unmodified.
+ *
+ * The Mini V2 is the same board with only two of the six quadrature inputs
+ * fitted, so it runs this definition too.
  */
 
 /dts-v1/;
@@ -19,6 +22,7 @@
 		zephyr,shell-uart = &usart2;
 		zephyr,sram = &sram0;
 		zephyr,flash = &flash0;
+		fibril,node-id = &rotary_id;
 	};
 
 	leds: leds {
@@ -30,14 +34,29 @@
 		};
 
 		led_g: led_g {
-			gpios = <&gpioc 11 GPIO_ACTIVE_LOW>;
+			gpios = <&gpioc 12 GPIO_ACTIVE_LOW>;
 			label = "LED G";
 		};
 
 		led_b: led_b {
-			gpios = <&gpioc 12 GPIO_ACTIVE_LOW>;
+			gpios = <&gpioc 11 GPIO_ACTIVE_LOW>;
 			label = "LED B";
 		};
+	};
+
+	/* Four-position BCD rotary DIP switch (ROT1|ROT2|ROT4|ROT8, active low).
+	 * Read as a nibble to derive per-unit CAN IDs / hostnames, matching the
+	 * mbed target's Hardware() constructor.
+	 * The switch is what tells identical boards apart, so it is also where the
+	 * fibril_can node id comes from (chosen fibril,node-id, lib/node_id).
+	 */
+	rotary_id: rotary_id {
+		compatible = "fibril,id-switch";
+		/* ROT1, ROT2, ROT4, ROT8: least significant bit first. */
+		gpios = <&gpiob 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			<&gpioa 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			<&gpiob 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			<&gpioa 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 	};
 
 	aliases {
@@ -58,11 +77,11 @@
 	status = "okay";
 };
 
-/* PLL_Q is used as the FDCAN kernel clock (see &fdcan1 below). We need it at
- * or below FDCAN's 80 MHz ceiling and high enough that the 5 Mbps FD data
- * phase has integer time-quanta per bit. VCO = 24 MHz / div-m * mul-n = 320
- * MHz, so div-q = 4 lands PLL_Q at 80 MHz — 16 tq @ 5 Mbps, 80 tq @ 1 Mbps.
- * HSE (24 MHz) would leave 4.8 tq/bit at 5 Mbps, which is not representable.
+/* PLL_Q is used as the FDCAN kernel clock (see &fdcan1/&fdcan2/&fdcan3 below).
+ * We need it at or below FDCAN's 80 MHz ceiling and high enough that the
+ * 5 Mbps FD data phase has integer time-quanta per bit. VCO = 24 MHz / div-m *
+ * mul-n = 320 MHz, so div-q = 4 lands PLL_Q at 80 MHz — 16 tq @ 5 Mbps, 80 tq
+ * @ 1 Mbps. HSE (24 MHz) would leave 4.8 tq/bit at 5 Mbps, not representable.
  */
 &pll {
 	div-m = <6>;
@@ -103,6 +122,8 @@
  * cleanly at both 1 Mbps arbitration (80 tq/bit) and 5 Mbps FD data (16 tq/bit).
  * Overlays only need to flip status to "okay" and set the bitrate.
  */
+
+/* External CAN transceiver on PD0/PD1. */
 &fdcan1 {
 	clocks = <&rcc STM32_CLOCK(APB1, 25)>,
 		 <&rcc STM32_SRC_PLL_Q FDCAN_SEL(1)>;
@@ -110,7 +131,36 @@
 	pinctrl-names = "default";
 };
 
+/* MOTCAN0 to the first RoboMaster motor bus on PB12/PB13. */
+&fdcan2 {
+	clocks = <&rcc STM32_CLOCK(APB1, 25)>,
+		 <&rcc STM32_SRC_PLL_Q FDCAN_SEL(1)>;
+	pinctrl-0 = <&fdcan2_rx_pb12 &fdcan2_tx_pb13>;
+	pinctrl-names = "default";
+};
+
+/* MOTCAN1 to the second RoboMaster motor bus on PA8/PA15. */
+&fdcan3 {
+	clocks = <&rcc STM32_CLOCK(APB1, 25)>,
+		 <&rcc STM32_SRC_PLL_Q FDCAN_SEL(1)>;
+	pinctrl-0 = <&fdcan3_rx_pa8 &fdcan3_tx_pa15>;
+	pinctrl-names = "default";
+};
+
+zephyr_udc0: &usb {
+	pinctrl-0 = <&usb_dm_pa11 &usb_dp_pa12>;
+	pinctrl-names = "default";
+};
+
 &iwdg {
+	status = "okay";
+};
+
+/* fibril_can's boot_id decides which node survives an id collision and
+ * jitters T_listen, so two boards powering up together must not draw the
+ * same value.
+ */
+&rng {
 	status = "okay";
 };
 

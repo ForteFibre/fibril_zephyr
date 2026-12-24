@@ -1,16 +1,23 @@
 .. _fibril_robomaster_miniv1:
 
-Fibril RoboMaster Mini V1
-#########################
+Fibril RoboMaster Mini V1 / V2
+##############################
 
 概要
 ****
 
 RoboMaster モータを CAN で駆動するための小型基板。
-MCU は STM32G474VE（LQFP100）で、外部 CAN 1 系統と AMT21x 用の RS485 バスを持つ。
+MCU は STM32G474VE（LQFP100）で、外部 CAN 1 系統、モータ CAN 2 系統、AMT21x 用の RS485 バスを持つ。
 
 ピン割り当ては先行ファームウェア CanMotorMbed の ``robomaster_miniv1`` ターゲットから移してある。
 同じハードウェアを配線変更なしで動かせる。
+
+Mini V2 も、このボード定義で動かす。
+このボード定義が使う MCU のピンは、V1 と V2 の回路図で同じである。
+V2 で変わるのは次の 2 点である。
+
+- 直交エンコーダのコネクタが、6 本から 2 本（ENC1 と ENC2）に減っている。残りの入力は 0 のままになる。
+- モータ CAN のトランシーバが絶縁型で、バス側の 5 V を外から給電する。
 
 ハードウェア
 ************
@@ -18,6 +25,9 @@ MCU は STM32G474VE（LQFP100）で、外部 CAN 1 系統と AMT21x 用の RS485
 - STM32G474VE、Flash 512 KB、SRAM 128 KB
 - HSE 24 MHz 水晶。PLL を経て SYSCLK 160 MHz
 - RGB ステータス LED（アクティブ Low）
+- 4 ビット BCD ロータリ DIP スイッチ
+- 外部 CAN 1 系統とモータ CAN 2 系統
+- USB デバイスポート
 - 独立ウォッチドッグ（IWDG）
 
 クロック構成
@@ -57,19 +67,68 @@ Twister が認識する機能は ``gpio``、``uart``、``dma``、``can`` であ�
      - ``fdcan1``
      - RX=PD0、TX=PD1
      - 無効
+   * - モータ CAN 0（MOTCAN0）
+     - ``fdcan2``
+     - RX=PB12、TX=PB13
+     - 無効
+   * - モータ CAN 1（MOTCAN1）
+     - ``fdcan3``
+     - RX=PA8、TX=PA15
+     - 無効
+   * - エンコーダ入力 ENC0（V1 だけ）
+     - ``timers1`` CH1/CH2
+     - A=PE9、B=PE11
+     - 未定義
+   * - エンコーダ入力 ENC1
+     - ``timers2`` CH1/CH2（``timers5`` も可）
+     - A=PA0、B=PA1
+     - 未定義
+   * - エンコーダ入力 ENC2
+     - ``timers3`` CH1/CH2
+     - A=PA6、B=PA7
+     - 未定義
+   * - エンコーダ入力 ENC3（V1 だけ）
+     - ``timers4`` CH1/CH2
+     - A=PD12、B=PD13
+     - 未定義
+   * - エンコーダ入力 ENC4（V1 だけ）
+     - ``timers8`` CH1/CH2（``timers3`` も可）
+     - A=PC6、B=PC7
+     - 未定義
+   * - エンコーダ入力 ENC5（V1 だけ）
+     - ``timers20`` CH1/CH2
+     - A=PB2、B=PC2
+     - 未定義
+   * - USB デバイス
+     - ``usb`` （``zephyr_udc0``）
+     - DM=PA11、DP=PA12
+     - 無効
    * - ステータス LED
      - ``led_r`` / ``led_g`` / ``led_b``
-     - PC10 / PC11 / PC12（アクティブ Low）
+     - PC10 / PC12 / PC11（アクティブ Low）
+     - 有効
+   * - ロータリ ID スイッチ
+     - ``rotary_id`` の ROT1 / ROT2 / ROT4 / ROT8
+     - PB1 / PA3 / PB0 / PA4（プルアップ、アクティブ Low）
      - 有効
 
 ``led0`` エイリアスは緑（``led_g``）、``watchdog0`` は ``iwdg`` を指す。
 
-``usart3`` と ``fdcan1`` はピンとクロックだけを設定して無効のままにしてある。
+FDCAN と ``usart3``、``usb`` はピンとクロックだけを設定して無効のままにしてある。
 使う側の overlay が ``status`` を ``"okay"`` にし、ボーレートやビットレート、DMA、子ノードを与える。
 RS485 の設定例は :doc:`/drivers/amt21` を参照する。
 
-USB はこのボードの devicetree では設定していない。
-``samples/lib/fibril_can/hub_gs_usb_self`` の overlay が PA11/PA12 に ``zephyr_udc0`` を生やす例になっている。
+fibril_can のデバイスにするときは、``apps/node`` に経路の ``miniv1-can`` か ``miniv1-usb`` と、機能の ``miniv1-md`` を重ねる（:doc:`/apps`）。
+``miniv1-usb`` は ``usb`` を有効にし、gs_usb として外部 CAN（``fdcan1``）と hub で繋ぐ。
+モータ CAN（``fdcan2``、``fdcan3``）は hub に入れない（:doc:`/adr/0015-hub-joins-fibril-can-only`）。
+fibril_can の boot_id が使う ``rng`` は、ボードの devicetree で有効にしてある。
+
+エンコーダ入力の番号は CanMotorMbed の ``PinNames.h`` に合わせてある。
+回路図の Encoder1〜Encoder6 が ENC0〜ENC5 に当たるので、V2 に残る Encoder2 と Encoder3 は ENC1 と ENC2 である。
+``dts/fibril/robomaster_miniv1/qdec-enc0.dtsi``〜``qdec-enc5.dtsi`` が、表の割り当てで入力 1 本ずつの ``fibril,stm32-qdec`` を定義し、その timer を確保する（ラベルは ``enc0``〜``enc5``、:doc:`/drivers/qdec_stm32`）。
+
+ロータリスイッチは ``fibril,id-switch``（``rotary_id``）として記述し、``chosen`` の ``fibril,node-id`` がこれを指す。
+4 ビットの値を、fibril_can の node_id にそのまま使う（``lib/node_id``）。
 
 フラッシュのパーティション
 ==========================
@@ -98,7 +157,7 @@ USB はこのボードの devicetree では設定していない。
 
 .. code-block:: shell
 
-   west build -b fibril_robomaster_miniv1 app
+   west build -b fibril_robomaster_miniv1 apps/node -S miniv1-usb -S miniv1-md
    west flash
 
 ``west flash`` の runner は STM32CubeProgrammer、OpenOCD、pyOCD、J-Link に対応する。

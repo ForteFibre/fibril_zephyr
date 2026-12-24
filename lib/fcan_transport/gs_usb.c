@@ -6,12 +6,16 @@
  * gs_usb channel, so a PC on SocketCAN sees the node's bus through a single
  * canX interface.
  *
- * Full speed only, no DFU and no MSOSV2 descriptor set — a board that needs
- * WinUSB auto-binding or firmware update over USB should run CANnectivity's
- * own application instead of this.
+ * A browser on Windows can open the same channel over WebUSB, without a driver
+ * installed by hand (gs_usb_bos.h).
+ *
+ * Full speed only and no DFU — a board that needs firmware update over USB
+ * should run CANnectivity's own application instead of this.
  */
 
 #include "gs_usb.h"
+
+#include "gs_usb_bos.h"
 
 #include <zephyr/logging/log.h>
 #include <zephyr/usb/usbd.h>
@@ -133,9 +137,22 @@ static int usbd_setup(void)
     return err;
   }
 
+  /* 2.0.1 is what has the host read the BOS descriptor added below. */
   err = usbd_device_set_bcd_usb(&usbd, USBD_SPEED_FS, USB_SRN_2_0_1);
   if (err != 0) {
     LOG_ERR("usbd_device_set_bcd_usb(fs) failed (%d)", err);
+    return err;
+  }
+
+  err = usbd_add_descriptor(&usbd, &gs_usb_bos_lpm);
+  if (err != 0) {
+    LOG_ERR("usbd_add_descriptor(bos lpm) failed (%d)", err);
+    return err;
+  }
+
+  err = usbd_add_descriptor(&usbd, &gs_usb_bos_msosv2);
+  if (err != 0) {
+    LOG_ERR("usbd_add_descriptor(bos msosv2) failed (%d)", err);
     return err;
   }
 

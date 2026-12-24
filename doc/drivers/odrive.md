@@ -19,7 +19,7 @@ CANSimple は **11 bit 標準 ID の classic CAN** で、データ長は 8 byte 
 **CAN FD とは同じコントローラを共有できない。**
 fibril_can と同じ基板に載せる場合は、ODrive 用と fibril_can 用に別の FDCAN コントローラを割り当てる。
 
-`fibril_robomaster_miniv4`（FDCAN1 / 2 / 3）と `fibril_rc26_mainair_v01`（FDCAN2 / 3）はこの条件を満たす。
+`fibril_robomaster_miniv1`、`fibril_robomaster_miniv4`（どちらも FDCAN1 / 2 / 3）と `fibril_rc26_mainair_v01`（FDCAN2 / 3）はこの条件を満たす。
 
 **RobStride のドライバ（`robstride,bus`）とは同じコントローラを共有できる。**
 どちらも classic CAN で、RobStride は 29 bit 拡張 ID だけ、CANSimple は 11 bit 標準 ID だけを使う。
@@ -27,7 +27,7 @@ fibril_can と同じ基板に載せる場合は、ODrive 用と fibril_can 用�
 ビットレートは両方の機器で揃える。
 先に別のドライバがコントローラを始動していても、このドライバは `can_start()` の `-EALREADY` を成功として扱う。
 データ相のビットレートと FD モードは設定しない。
-`fibril_robomaster_miniv1` と `fibril_robomaster_miniv3` は FDCAN1 のみ、
+`fibril_robomaster_miniv3` は FDCAN1 のみ、
 `fibril_canmotor_tourobo2023` は MCP2517FD が 1 本なので、fibril_can とは併用できない。
 
 ## ODrive 側に必要な設定

@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Encoder input ENC5 (PB2/PC2) on TIM20, as enc5. See qdec.dtsi for the
+ * settings every input shares.
+ */
+
+#ifndef FIBRIL_MINIV1_QDEC_ENC5_DTSI
+#define FIBRIL_MINIV1_QDEC_ENC5_DTSI
+
+#ifdef FIBRIL_CLAIM_TIM20
+#error "TIM20 claimed twice; ENC5 is one claimant"
+#endif
+#define FIBRIL_CLAIM_TIM20 1
+
+&timers20 {
+    status = "okay";
+    st,prescaler = <0>;
+
+    enc5: encoder5 {
+        compatible = "fibril,stm32-qdec";
+        pinctrl-0 = <&tim20_ch1_pb2 &tim20_ch2_pc2>;
+        pinctrl-names = "default";
+        counts-per-revolution = <2048>;
+        status = "okay";
+    };
+};
+
+#endif /* FIBRIL_MINIV1_QDEC_ENC5_DTSI */

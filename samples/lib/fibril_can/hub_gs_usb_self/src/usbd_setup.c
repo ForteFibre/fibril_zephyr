@@ -91,7 +91,9 @@ int usbd_setup_init(void)
 		return err;
 	}
 
-	err = usbd_device_set_bcd_usb(&usbd, USBD_SPEED_FS, USB_SRN_2_0_1);
+	/* Not 2.0.1: Windows would read the BOS descriptor this sample leaves out,
+	 * and rejects the empty one it gets (Code 43). */
+	err = usbd_device_set_bcd_usb(&usbd, USBD_SPEED_FS, USB_SRN_2_0);
 	if (err != 0) {
 		LOG_ERR("usbd_device_set_bcd_usb(fs) failed (%d)", err);
 		return err;
