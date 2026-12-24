@@ -141,7 +141,7 @@ ccache は環境変数を `ccache.conf` より優先するので、利用者の�
 `apps/node/` と `lib/fibril_can_node/` は C++17 で、codegen にも `LANGUAGE CXX` を渡している。
 `lib/motor_control/` も C++17 である。fibril_common の制御器（テンプレート）を使うためで、codegen とは関係しない。
 `lib/odrive_sequencer/` は、それを使う `ODriveMotor` に合わせて C++17 で書いた。fibril_can にもドライバの実装にも依存しないので、host でテストできる。
-`drivers/`、`lib/fcan_transport/`、`app/`、`samples/`、`tests/` は C のままである（`tests/lib/motor_control/` と `tests/lib/odrive_sequencer/` だけは、試す対象に合わせて C++ で書く）。
+`drivers/`、`lib/fcan_transport/`、`app/`、`samples/`、`tests/` は C のままである（`tests/lib/motor_control/`、`tests/lib/odrive_sequencer/`、`tests/lib/connection_group/` だけは、試す対象に合わせて C++ で書く）。
 理由と、C++ 標準ライブラリに要求が付く点は [ADR 0007](adr/0007-cpp-node-implementation.md) にある。
 
 ## ドライバ
