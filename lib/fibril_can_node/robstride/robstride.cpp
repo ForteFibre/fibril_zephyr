@@ -413,9 +413,9 @@ static void apply_target(uint8_t inst, const fcan_gen::robstridemotor::target & 
       break;
     }
     case TARGET_DUTY: {
-      /* Full scale is the motor's own current limit, which is what the
-       * devicetree's max-current-ma set. There is no other denominator the
-       * node can name without holding a copy of the model table. */
+      /* Full scale is the motor's own current limit: the `limits` parameter,
+       * or the model's when that is 0. There is no other denominator the node
+       * can name without holding a copy of the model table. */
       struct robstride_limits limits;
 
       if (robstride_get_limits(dev, &limits) != 0) {
