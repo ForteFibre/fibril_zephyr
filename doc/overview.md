@@ -39,7 +39,7 @@ fibril_common は ROS 2 のノードが使っているものと同じ制御器�
 `CONFIG_FIBRIL_COMMON` が立つまで何もビルドしないので、載せているだけではイメージに現れない。
 取り込みの調査結果と部品ごとの状態は [ADR 0008](adr/0008-fibril-common-integration.md) にある。
 
-fibril_common の revision は、タグではなくコミットで固定してある（現在は `8f336f4`）。Zephyr module の入口（fibril_common#69）と `-Wdouble-promotion` の修正（fibril_common#74）を含むタグが、まだ無いためである。
+fibril_common の revision は、タグではなくコミットで固定してある（現在は `55aa89a`。LED の描画エンジンを使うための仮の固定で、fibril_common#89 が main に入ったら main のコミットに替える）。Zephyr module の入口（fibril_common#69）と `-Wdouble-promotion` の修正（fibril_common#74）を含むタグが、まだ無いためである。
 これより前の版では、`CONFIG_FIBRIL_COMMON` を立てたビルドが twister の `-Werror` で止まる。
 
 CANnectivity は、本家ではなく ForteFibre の fork のコミットで固定してある（現在は `4ffbdd8`、ブランチ `backport/gs-usb-out-restart`）。

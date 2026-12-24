@@ -103,6 +103,10 @@ manifest:
       #
       # #74 の -Wdouble-promotion の修正を含む。これより前の版では、
       # CONFIG_FIBRIL_COMMON を立てたビルドが twister の -Werror で止まる。
-      revision: 8f336f4838694dc20b52f15b3385573e74af01c8
+      #
+      # 仮の固定：LED の描画エンジン（fibril::led、fibril_common #89）の
+      # ブランチの先頭を指す。squash で merge されるとこのコミットは main の
+      # 履歴に残らないので、main に入る前に main のコミットへ替える。
+      revision: 55aa89a48da12b537364a39573f1b1454e49a5c6
       url: https://github.com/ForteFibre/fibril_common.git
       path: modules/lib/fibril_common
