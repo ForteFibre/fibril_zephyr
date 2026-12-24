@@ -857,8 +857,9 @@ VID/PID と製品名は CANnectivity の既定値に揃えてある。
 `_SERIAL_NODE_ID` は、基板に `fibril,node-id` のスイッチがある（`CONFIG_FIBRIL_NODE_ID_SWITCH`）ときだけ選べる。
 スイッチを読めなかったときは、番号を `00` にしてログに出す。
 固定の文字列の基板を 1 つのホストに 2 枚つなぐと、つないだ順でしか区別できない。
-DFU と MSOSV2 記述子は持たないので、WinUSB の自動バインドや USB 経由の
-ファーム更新が要る基板は CANnectivity 本体のアプリケーションを使う。
+Windows には、BOS 記述子の Microsoft OS 2.0 の部分で WinUSB を自動で割り当てさせる（`lib/fcan_transport/gs_usb_bos.h`）。
+ドライバを入れなくても、Chrome や Edge の WebUSB から基板を直接開ける。
+DFU は持たないので、USB 経由のファーム更新が要る基板は CANnectivity 本体のアプリケーションを使う。
 
 ### tick の契約
 
