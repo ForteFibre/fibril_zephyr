@@ -26,12 +26,11 @@
 	};
 };
 
-/* The mbed firmware ran from HSI, not from the 24 MHz crystal its target also
- * describes, and that is the only clock this board is known to run on. HSI is
- * 1 % at best, which is outside what CAN FD asks of a node, so move to HSE once
- * the crystal is confirmed: div-m = <6> gives the same VCO input.
+/* The mbed firmware ran from HSI, but HSI is 1 % at best, outside what CAN FD
+ * asks of a node. The 24 MHz crystal is fitted and starts.
  */
-&clk_hsi {
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(24)>;
 	status = "okay";
 };
 
@@ -40,18 +39,18 @@
 	status = "okay";
 };
 
-/* VCO = 16 MHz / 4 * 80 = 320 MHz. PLL_Q is the FDCAN kernel clock and lands
+/* VCO = 24 MHz / 6 * 80 = 320 MHz. PLL_Q is the FDCAN kernel clock and lands
  * at its 80 MHz ceiling: 80 tq/bit at 1 Mbps, 16 tq/bit at 5 Mbps. PLL_R gives
  * a 160 MHz SYSCLK, from which SPI divides down to the exact 2.5 MHz (/64) the
  * strips' bit pattern is built on; 170 MHz would not.
  */
 &pll {
-	div-m = <4>;
+	div-m = <6>;
 	mul-n = <80>;
 	div-p = <2>;
 	div-q = <4>;
 	div-r = <2>;
-	clocks = <&clk_hsi>;
+	clocks = <&clk_hse>;
 	status = "okay";
 };
 

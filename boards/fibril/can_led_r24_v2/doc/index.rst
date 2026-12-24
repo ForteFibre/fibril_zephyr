@@ -11,12 +11,14 @@ Fibril CAN LED R24 V2
 
 .. note::
 
-   この定義はビルドまで確かめたもので、基板ではまだ動かしていない。
+   基板で確かめたのは、水晶での起動、コンソール、FDCAN1 の初期化までである。
+   CAN の通信と LED テープの出力は、まだ確かめていない。
 
 ハードウェア
 ************
 
 - STM32G431CB（LQFP48）、Flash 128 KB、SRAM 32 KB
+- HSE 24 MHz 水晶。PLL を経て SYSCLK 160 MHz
 - 外部 CAN 1 系統
 - LED テープの出力 3 系統
 - 独立ウォッチドッグ（IWDG）
@@ -26,17 +28,16 @@ fibril_can の node_id は、イメージに書き込む。
 
 SRAM が 32 KB と少ない。
 ``apps/node`` を載せるときは、``CONFIG_HEAP_MEM_POOL_SIZE`` と ``CONFIG_APP_FCAN_HEAP_SIZE`` を既定から下げる必要がある。
+``CONFIG_CAN_STM32_FDCAN_MAX_EXT_ID_FILTERS`` も下げられるが、fibril_can の受信に 1 つ要る。
 
 クロック構成
 ============
 
-内蔵の HSI（16 MHz）から PLL で SYSCLK 160 MHz を作る。
+HSE 24 MHz の水晶から PLL で SYSCLK 160 MHz を作る。
 FDCAN のカーネルクロックは PLL_Q の 80 MHz で、1 Mbps で 80 tq、5 Mbps で 16 tq になる。
 
-先行ファームウェアのターゲット定義には 24 MHz の水晶（HSE）も書かれているが、実際には HSI で動かしていた。
-水晶が使えるかは確かめていないので、動いた実績のある HSI にしてある。
-HSI の誤差は 1 % 程度で、CAN FD が求める精度には足りない。
-水晶を確かめられたら、HSE（``div-m = <6>``）に替える。
+先行ファームウェアは内蔵の HSI で動かしていた。
+HSI の誤差は 1 % 程度で、CAN FD が求める精度には足りないので、この定義では水晶を使う。
 
 HSI48 は、RNG のために有効にしてある。
 
