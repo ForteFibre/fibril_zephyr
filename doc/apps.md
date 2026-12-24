@@ -35,8 +35,8 @@ west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-air
 
 | 層 | 決めるもの | 例 |
 | --- | --- | --- |
-| トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv4-can`、`miniv4-usb` |
-| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md`、`miniv4-actuators` |
+| トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv1-can`、`miniv1-usb`、`miniv4-can`、`miniv4-usb` |
+| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv1-md`、`miniv4-md`、`miniv4-actuators` |
 
 RC26 MainAir には必ず USB の CAN が載り、電磁弁やエンコーダは搭載の有無が変わる。
 経路を別の層に括り出しておくと、機能の増減がデプロイ snippet 1 つの中で閉じる。
@@ -66,6 +66,7 @@ overlay は `#include <fibril/...>` で取り込み、`fibril,fcan-*` のノー�
 | `dts/fibril/rc26_mainair_v01/qdec-enc3.dtsi`、`qdec-enc4.dtsi` | J11（Encoder3、TIM3）と J12（Encoder4、TIM4）の入力を 1 本ずつ（`enc3`、`enc4`）。その timer を確保する |
 | `dts/fibril/rc26_mainair_v01/r6093u.dtsi` | J25 のジャイロソケット（UART5、38400 bps）の R6093U（`gyro`）。UART5 を確保するので、J15 は同時に使えない |
 | `dts/fibril/robomaster_miniv4/amt21.dtsi` | RS485（USART3、2 Mbps、DMA）の AMT21 バス `amt21_bus`。エンコーダは載せない。応答を待つデバイスなので、デプロイが繋いだものだけを足す |
+| `dts/fibril/robomaster_miniv1/` の `robomaster.dtsi`、`qdec.dtsi`、`qdec-enc0.dtsi`〜`qdec-enc5.dtsi`、`amt21.dtsi` | miniv4 の同名の断片と同じものを、Mini V1 / V2 のピンと timer に載せる |
 
 **未接続を許し、空回りのコストが小さいデバイスは、最大の構成で定義する。**
 たとえば ESC は 8 台とも定義する。
@@ -110,7 +111,7 @@ overlay はすべて 1 回のプリプロセッサの実行に並ぶので、`-S
 | --- | --- |
 | `NODE_ROLE` | `CONFIG_FIBRIL_NODE_SCHEMA` を決めるデプロイ snippet（`*-md-*`、`rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-actuators`） |
 | `FCAN_MD_MOTOR`、`FCAN_ADC_PORT`、`FCAN_SOLENOID`、`FCAN_ROBSTRIDE`、`FCAN_ODOMETRY` | その `fibril,fcan-*` のノードを書く snippet |
-| `TIM<n>` | qdec の入力の断片（miniv4 と rc26_mainair_v01 の `qdec-encN.dtsi`）。PWM などで timer を使う断片も確保する |
+| `TIM<n>` | qdec の入力の断片（miniv1、miniv4、rc26_mainair_v01 の `qdec-encN.dtsi`）。PWM などで timer を使う断片も確保する |
 | `FDCAN<n>` | CAN コントローラを使う断片と snippet（RoboMaster のバス、経路、RobStride） |
 | `USART<n>`、`UART<n>`、`DMA1_CH<n>` | UART と DMA のチャネルを使う断片（AMT21 のバス、R6093U） |
 
@@ -157,6 +158,8 @@ snippets/rc26/odom-wt901/              rc26-odom のジャイロを J26 の WT90
 ├── snippet.yml
 ├── odom-wt901.conf                    CONFIG_I2C
 └── fibril_rc26_mainair_v01.overlay    odometry ノード（J11、J12 と J26）
+
+snippets/miniv1/{can,usb,md}/            Mini V1 / V2 用。中身は下の miniv4 の同名のものと同じ
 
 snippets/miniv4/can/
 ├── snippet.yml
@@ -229,6 +232,11 @@ hub は、どのフレームもフィルタせずに CAN FD で中継する。
 どのモータをどのエンコーダで閉じるか、モータの名前、AMT21x のアドレスは、起動時の param で決める（下の「接続の param」）。
 モータとエンコーダの組み合わせを変えても、snippet は増えず、焼き直しも要らない。
 snippet が append できる Kconfig の断片は、全ボード向けと各ボード向けで 1 つずつなので、`../../common/md/md.conf` を全ボード向けに、`CONFIG_UART_ASYNC_API` と AMT21 の実行時の枠を入れた `md.conf` をボード向けに append する。
+
+`miniv1-can`、`miniv1-usb`、`miniv1-md` は、同じ構成を Mini V1 と V2 に載せる。
+基板の違いは `dts/fibril/robomaster_miniv1/` の断片が吸収するので、param の書き方は `miniv4-md` と変わらない。
+V2 には直交エンコーダのコネクタが ENC1 と ENC2 しか無い。残りの 4 本もイメージには入っていて、参照しても断られず、0 のまま動かない。
+キャリブレーションの入力（`AdcPort`）は、この基板にはまだ無い。
 
 `miniv4-adc` は、`MdMotor` のキャリブレーションが見る入力（`AdcPort`）を足すデプロイ snippet で、`miniv4-md` と重ねられる。
 ポートは基板で固定の番号で、CanMotorMbed の miniv4 と同じく 0〜7 がモータ 1〜8 のトルク、8〜12 が ADC__0〜ADC__4 である。
@@ -853,6 +861,9 @@ VID/PID と製品名は CANnectivity の既定値に揃えてある。
 | `_SERIAL_UID`（既定） | MCU の固有 ID | 名前を気にしない基板。基板を替えると名前が変わる |
 | `_SERIAL_FIXED` | `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL` の文字列（例：`main-00`） | ホストに 1 枚しかつながない、スイッチの無い基板 |
 | `_SERIAL_NODE_ID` | `CONFIG_FCAN_TRANSPORT_GS_USB_SERIAL_PREFIX`、`-`、node id のスイッチの値 2 桁（例：`md-01`） | 同じ基板を何枚もつなぐとき。CanMotorMbed の `<接頭辞>-<回転スイッチ>` と同じ形 |
+
+`miniv1-usb` と `miniv4-usb` は、製造者を `ForteFibre`、シリアルを `rbms-<スイッチの値 2 桁>` にする。
+CanMotorMbed と同じ名前なので、それに合わせて書いたホストの udev の規則がそのまま効く。
 
 `_SERIAL_NODE_ID` は、基板に `fibril,node-id` のスイッチがある（`CONFIG_FIBRIL_NODE_ID_SWITCH`）ときだけ選べる。
 スイッチを読めなかったときは、番号を `00` にしてログに出す。

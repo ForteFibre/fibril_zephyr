@@ -1,5 +1,5 @@
 identifier: fibril_robomaster_miniv1
-name: Fibril RoboMaster Mini V1
+name: Fibril RoboMaster Mini V1 / V2
 type: mcu
 arch: arm
 toolchain:

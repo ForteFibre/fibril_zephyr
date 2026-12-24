@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Encoder input ENC4 (PC6/PC7) on TIM8, as enc4. See qdec.dtsi for the
+ * settings every input shares.
+ *
+ * PC6/PC7 could also be TIM3, which ENC2 needs.
+ */
+
+#ifndef FIBRIL_MINIV1_QDEC_ENC4_DTSI
+#define FIBRIL_MINIV1_QDEC_ENC4_DTSI
+
+#ifdef FIBRIL_CLAIM_TIM8
+#error "TIM8 claimed twice; ENC4 is one claimant"
+#endif
+#define FIBRIL_CLAIM_TIM8 1
+
+&timers8 {
+    status = "okay";
+    st,prescaler = <0>;
+
+    enc4: encoder4 {
+        compatible = "fibril,stm32-qdec";
+        pinctrl-0 = <&tim8_ch1_pc6 &tim8_ch2_pc7>;
+        pinctrl-names = "default";
+        counts-per-revolution = <2048>;
+        status = "okay";
+    };
+};
+
+#endif /* FIBRIL_MINIV1_QDEC_ENC4_DTSI */

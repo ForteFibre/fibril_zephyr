@@ -38,6 +38,8 @@ west twister -T apps --integration
 | `app.node.rc26_odrive` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-odrive` |
 | `app.node.rc26_main` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-main` |
 | `app.node.rc26_main_odom` | `fibril_rc26_mainair_v01` | `rc26-mainair-usb`、`rc26-main`、`rc26-odom` |
+| `app.node.miniv1_md` | `fibril_robomaster_miniv1` | `miniv1-can`、`miniv1-md` |
+| `app.node.miniv1_usb_md` | `fibril_robomaster_miniv1` | `miniv1-usb`、`miniv1-md` |
 | `app.node.miniv4_md` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md` |
 | `app.node.miniv4_usb_md` | `fibril_robomaster_miniv4` | `miniv4-usb`、`miniv4-md` |
 | `app.node.miniv4_md_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md`、`miniv4-adc` |
