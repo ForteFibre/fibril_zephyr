@@ -81,8 +81,9 @@ bool encoder_unchanged(uint8_t kind, uint8_t id);
 
 /**
  * Add the devices the motor or encoder (@p kind, @p id) reaches to @p set,
- * whether or not they are usable. A composite encoder reaches its inputs, as
- * applied, too. A reference that names nothing adds nothing.
+ * whether or not they are usable. A composite encoder reaches its inputs too,
+ * both as applied and as the parameters say now. A reference that names
+ * nothing adds nothing.
  */
 void add_motor_devices(uint8_t kind, uint8_t id, connection_group::device_set & set);
 void add_encoder_devices(uint8_t kind, uint8_t id, connection_group::device_set & set);

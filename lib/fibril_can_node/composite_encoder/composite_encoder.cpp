@@ -255,13 +255,12 @@ bool unchanged(uint8_t id)
   return true;
 }
 
-void add_input_devices(uint8_t id, connection_group::device_set & set)
+static void add_devices(const struct values & v, connection_group::device_set & set)
 {
-  if ((id >= max_encoders) || (states[id].seen.kind == device_table::none)) {
+  if (v.kind == device_table::none) {
     return;
   }
 
-  const struct values & v = states[id].seen;
   /* Without combining, input 1 is not read. */
   const uint8_t used = (v.kind == KIND_NONE) ? 1U : 2U;
 
@@ -270,6 +269,14 @@ void add_input_devices(uint8_t id, connection_group::device_set & set)
     if (v.input_kind[i] != device_table::ENCODER_COMPOSITE) {
       device_table::add_encoder_devices(v.input_kind[i], v.input_id[i], set);
     }
+  }
+}
+
+void add_input_devices(uint8_t id, connection_group::device_set & set)
+{
+  if (id < max_encoders) {
+    add_devices(states[id].seen, set);
+    add_devices(read_values(id), set);
   }
 }
 

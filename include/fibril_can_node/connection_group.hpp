@@ -43,9 +43,9 @@ enum class device_class : uint8_t {
 class device_set
 {
 public:
-  /** A motor, a composite encoder and its two inputs, both as settled and as
-   * the parameters say now. */
-  static constexpr uint8_t capacity = 8;
+  /** Two motors and two composite encoders, as settled and as the parameters
+   * say now, each encoder with two inputs under both. */
+  static constexpr uint8_t capacity = 12;
 
   void add(device_class cls, uint8_t id)
   {
