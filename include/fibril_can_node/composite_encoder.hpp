@@ -20,6 +20,8 @@
 
 #include <zephyr/device.h>
 
+#include <fibril_can_node/connection_group.hpp>
+
 /**
  * @addtogroup fibril_can_node
  * @{
@@ -39,6 +41,10 @@ const struct device * find(uint8_t id);
 
 /** Whether the parameters still say what was applied for instance @p id. */
 bool unchanged(uint8_t id);
+
+/** Add the devices instance @p id's inputs reach to @p set, both as applied and
+ * as the parameters say now. */
+void add_input_devices(uint8_t id, connection_group::device_set & set);
 
 } /* namespace composite_encoder */
 

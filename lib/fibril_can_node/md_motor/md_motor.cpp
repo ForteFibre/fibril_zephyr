@@ -32,6 +32,7 @@
 #include <motor_control/sensing.hpp>
 
 #include <fibril_can_node/adc_port.hpp>
+#include <fibril_can_node/connection_group.hpp>
 #include <fibril_can_node/device_table.hpp>
 #include <fibril_can_node/func.h>
 
@@ -140,11 +141,15 @@ struct motor_state
 {
   motor_control::MotorControl control;
 
-  /* Written once, by the configure handler, before `connected` under `lock`;
+  /* Written once, by the first settling, before `connected` under `lock`;
    * read-only afterwards. */
   struct connection conn;
   /* Under `lock`. The tick leaves an instance alone until it is set. */
   bool connected;
+  /* Under `lock`. A later settling disabled the instance: it stays at DUTY 0
+   * and drops its commands, which a master that does not send CONFIGURE, and
+   * so never learns of it, may go on sending. */
+  bool held;
 
   struct requests req;
 
@@ -539,7 +544,8 @@ static bool apply_trajectory(uint8_t inst, const fcan_gen::mdmotor::trajectory &
  * tick means the master switched between them within a millisecond; the
  * trajectory point wins because it is the one that has to keep streaming.
  */
-static void apply_commands(uint8_t inst)
+/* `held` drops the commands and stops the motor instead. */
+static void apply_commands(uint8_t inst, bool held)
 {
   struct motor_state * s = &states[inst];
   const fcan_gen::mdmotor m(inst);
@@ -555,6 +561,11 @@ static void apply_commands(uint8_t inst)
   }
   if (trajectory) {
     s->trajectory_seq = trajectory_seq;
+  }
+
+  if (held) {
+    s->control.stop();
+    return;
   }
 
   bool applied = false;
@@ -1046,12 +1057,8 @@ static struct candidate resolve(uint8_t inst)
   return c;
 }
 
-/*
- * Checks across instances (doc/adr/0027, decision 10): one motor driven by two
- * instances stops both, and a wrong instance stops every instance that shares
- * an encoder with it.
- */
-static void check_groups(struct candidate * c, uint8_t count)
+/* One motor driven by two instances stops both (doc/adr/0027, decision 10). */
+static void refuse_shared_motors(struct candidate * c, uint8_t count)
 {
   for (uint8_t i = 0; i < count; i++) {
     for (uint8_t j = i + 1U; j < count; j++) {
@@ -1063,27 +1070,29 @@ static void check_groups(struct candidate * c, uint8_t count)
       }
     }
   }
-
-  /* Spreads along shared encoders; each pass reaches one more instance, so
-   * `count` passes reach them all. */
-  for (uint8_t pass = 0; pass < count; pass++) {
-    for (uint8_t i = 0; i < count; i++) {
-      for (uint8_t j = 0; j < count; j++) {
-        if (c[i].wrong && !c[j].wrong && (c[i].conn.encoder != nullptr) &&
-            (c[i].conn.encoder == c[j].conn.encoder)) {
-          LOG_ERR("motor %u: shares its encoder with motor %u, stopped with it", j, i);
-          c[j].wrong = true;
-        }
-      }
-    }
-  }
 }
 
-static void connect(uint8_t inst, const struct connection & conn)
+/* The devices the instance reaches, as settled and as its parameters say now:
+ * a new value names the device it is meant to share even though it is not
+ * applied. */
+static connection_group::device_set reached_devices(uint8_t inst)
+{
+  const fcan_gen::mdmotor m(inst);
+  const struct connection & conn = states[inst].conn;
+  connection_group::device_set set;
+
+  device_table::add_motor_devices(conn.motor_kind, conn.motor_id, set);
+  device_table::add_encoder_devices(conn.encoder_kind, conn.encoder_id, set);
+  device_table::add_motor_devices(m.param_motor__kind(), m.param_motor__id(), set);
+  device_table::add_encoder_devices(m.param_encoder__kind(), m.param_encoder__id(), set);
+
+  return set;
+}
+
+static void connect(uint8_t inst)
 {
   struct motor_state * s = &states[inst];
-
-  s->conn = conn;
+  const struct connection & conn = s->conn;
 
   /* The output is gated by the control core, which starts at DUTY 0, so the
    * motor can be enabled from the start, as CanMotorMbed drove it. */
@@ -1102,7 +1111,7 @@ static void connect(uint8_t inst, const struct connection & conn)
           conn.encoder_kind, conn.encoder_id, (conn.encoder == nullptr) ? " (DUTY only)" : "");
 }
 
-/* Whether the parameters still say what connect() applied. */
+/* Whether the parameters still say what the first settling read. */
 static bool connection_unchanged(uint8_t inst)
 {
   const fcan_gen::mdmotor m(inst);
@@ -1120,34 +1129,58 @@ static bool connection_unchanged(uint8_t inst)
  * Called on every settling. The first applies the connection; a later one,
  * after the master provisioned the node again, keeps it and disables every
  * instance whose parameters have moved since, so ROS shows that the new
- * values are not in effect.
+ * values are not in effect. Either way the instances sharing a device with
+ * one that is wrong or has moved stop with it (doc/adr/0027, decision 10).
  */
 static void configure(uint8_t count, bool * enabled)
 {
   static bool applied;
+  const bool first = !applied;
+  connection_group::device_set devices[max_motors];
+  bool stopped[max_motors] = {};
 
   device_table::settle();
 
-  if (!applied) {
+  if (first) {
     struct candidate c[max_motors];
 
     applied = true;
     for (uint8_t i = 0; i < count; i++) {
       c[i] = resolve(i);
     }
-    check_groups(c, count);
+    refuse_shared_motors(c, count);
     for (uint8_t i = 0; i < count; i++) {
-      if (c[i].used && !c[i].wrong) {
-        connect(i, c[i].conn);
+      states[i].conn = c[i].conn;
+      stopped[i] = c[i].wrong;
+    }
+  } else {
+    for (uint8_t i = 0; i < count; i++) {
+      stopped[i] = !connection_unchanged(i);
+      if (stopped[i]) {
+        LOG_WRN("motor %u: connection changed, disabled until a restart", i);
       }
     }
   }
 
   for (uint8_t i = 0; i < count; i++) {
-    enabled[i] = states[i].connected && connection_unchanged(i);
-    if (states[i].connected && !enabled[i]) {
-      LOG_WRN("motor %u: connection changed, disabled until a restart", i);
+    devices[i] = reached_devices(i);
+  }
+  connection_group::spread(devices, stopped, count, [](uint8_t inst, uint8_t by) {
+    LOG_ERR("motor %u: shares a device with motor %u, stopped with it", inst, by);
+  });
+
+  for (uint8_t i = 0; i < count; i++) {
+    struct motor_state * s = &states[i];
+
+    if (first && !stopped[i] && (s->conn.motor != nullptr)) {
+      connect(i);
     }
+
+    k_spinlock_key_t key = k_spin_lock(&lock);
+
+    s->held = stopped[i];
+    enabled[i] = s->connected && !stopped[i];
+    k_spin_unlock(&lock, key);
   }
 }
 
@@ -1223,11 +1256,12 @@ static void md_motor_func_tick(void)
     struct motor_state * s = &states[i];
     k_spinlock_key_t key = k_spin_lock(&lock);
     const bool connected = s->connected;
+    const bool held = s->held;
 
     k_spin_unlock(&lock, key);
 
-    /* An instance left disabled by a later settling still runs, so the stop
-     * on losing the master keeps holding its motor at DUTY 0. */
+    /* An instance left disabled by a later settling still runs, which holds
+     * its motor at DUTY 0. */
     if (!connected) {
       continue;
     }
@@ -1247,7 +1281,7 @@ static void md_motor_func_tick(void)
       s->control.stop();
     }
 
-    apply_commands(i);
+    apply_commands(i, held);
     watch_command(i);
     drive(i, s->control.update(sample));
     update_current(i);

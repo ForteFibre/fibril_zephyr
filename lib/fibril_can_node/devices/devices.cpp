@@ -323,6 +323,42 @@ bool encoder_unchanged(uint8_t kind, uint8_t id)
   return true;
 }
 
+void add_motor_devices(uint8_t kind, uint8_t id, connection_group::device_set & set)
+{
+  if ((kind == MOTOR_ROBOMASTER) && (id != none)) {
+    set.add(connection_group::device_class::ROBOMASTER, id);
+  }
+}
+
+void add_encoder_devices(uint8_t kind, uint8_t id, connection_group::device_set & set)
+{
+  using connection_group::device_class;
+
+  if (id == none) {
+    return;
+  }
+
+  switch (kind) {
+  case ENCODER_ROBOMASTER_ROTOR:
+    set.add(device_class::ROBOMASTER, id);
+    break;
+  case ENCODER_QDEC:
+    set.add(device_class::QDEC, id);
+    break;
+  case ENCODER_AMT21:
+    set.add(device_class::AMT21, id);
+    break;
+  case ENCODER_COMPOSITE:
+    set.add(device_class::COMPOSITE, id);
+#if defined(CONFIG_FIBRIL_CAN_NODE_COMPOSITE_ENCODER)
+    composite_encoder::add_input_devices(id, set);
+#endif
+    break;
+  default:
+    break;
+  }
+}
+
 } /* namespace device_table */
 
 static int devices_func_start(void)

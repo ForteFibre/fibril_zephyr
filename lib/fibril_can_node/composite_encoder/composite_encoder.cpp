@@ -255,6 +255,31 @@ bool unchanged(uint8_t id)
   return true;
 }
 
+static void add_devices(const struct values & v, connection_group::device_set & set)
+{
+  if (v.kind == device_table::none) {
+    return;
+  }
+
+  /* Without combining, input 1 is not read. */
+  const uint8_t used = (v.kind == KIND_NONE) ? 1U : 2U;
+
+  for (uint8_t i = 0; i < used; i++) {
+    /* A composite encoder is refused as an input; following it could loop. */
+    if (v.input_kind[i] != device_table::ENCODER_COMPOSITE) {
+      device_table::add_encoder_devices(v.input_kind[i], v.input_id[i], set);
+    }
+  }
+}
+
+void add_input_devices(uint8_t id, connection_group::device_set & set)
+{
+  if (id < max_encoders) {
+    add_devices(states[id].seen, set);
+    add_devices(read_values(id), set);
+  }
+}
+
 } /* namespace composite_encoder */
 
 static void publish(uint8_t inst)

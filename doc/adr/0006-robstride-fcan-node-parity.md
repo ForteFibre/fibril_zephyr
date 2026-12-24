@@ -60,6 +60,10 @@ ROS 2 実装でも同じ位置（ノードのパラメータ）にあり、同�
 ROS 2 実装は機種の定格電流を全尺にしていたので、`max-current-ma` を定格に設定した deployment でのみ同じ意味になる。
 機種表をこちら側に複製しないための割り切りで、binding とドライバ文書の両方に書いてある。
 
+この決定は、RobstrideMotor については [ADR 0027](0027-device-table-and-references.md) の決定 7 で置き換えた。
+上限は param の `limits`（電流、トルク、速度。0 は型番の値）に移り、`DUTY` の全尺は `limits` の電流になった。
+RoboMaster の `max-current-ma` は devicetree に残る（ADR 0027 の決定 4）。
+
 ### 4. `TORQUE` は電流に変換せず、運動制御モードのトルク項で出す
 
 ROS 2 実装は Nm をトルク定数で割って電流指令にしていた。
