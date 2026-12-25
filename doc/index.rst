@@ -25,6 +25,7 @@ API リファレンスは Doxygen が別に生成する。
    drivers/robomaster
    drivers/robomaster_encoder
    drivers/robstride
+   drivers/ws2812
 
 .. toctree::
    :maxdepth: 1

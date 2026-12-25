@@ -1,0 +1,21 @@
+config LED_TAPE_WS2812_STM32
+	bool "WS2812 tape on an STM32 SPI"
+	default y
+	depends on DT_HAS_FIBRIL_STM32_WS2812_SPI_ENABLED
+	select DMA
+	select PINCTRL
+	select USE_STM32_LL_SPI
+	help
+	  Drive a WS2812 tape from the MOSI pin of an STM32 SPI, with a
+	  circular DMA that is refilled while it runs.
+
+config LED_TAPE_WS2812_STM32_HALF_LEDS
+	int "LEDs per half of the DMA buffer"
+	default 16
+	range 4 256
+	depends on LED_TAPE_WS2812_STM32
+	help
+	  Each tape's DMA buffer is two halves of this many LEDs, 9 bytes per
+	  LED. One half takes about 29 us per LED to send, and an interrupt
+	  has to refill the other within that time: 460 us at the default. A
+	  late refill shows the previous LEDs' colours for one frame.

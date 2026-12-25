@@ -7,4 +7,5 @@ rsource "sensor/Kconfig"
 rsource "motor/Kconfig"
 rsource "encoder/Kconfig"
 rsource "imu/Kconfig"
+rsource "led_tape/Kconfig"
 endmenu

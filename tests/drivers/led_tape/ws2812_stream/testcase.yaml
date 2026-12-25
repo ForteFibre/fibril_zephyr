@@ -1,0 +1,13 @@
+common:
+  tags:
+    - drivers
+    - led_tape
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+  integration_platforms:
+    - native_sim
+    - native_sim/native/64
+
+tests:
+  drivers.led_tape.ws2812_stream: {}
