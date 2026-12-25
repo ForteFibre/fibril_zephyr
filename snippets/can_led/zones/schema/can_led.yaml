@@ -1,0 +1,18 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# Who a CAN LED board is on the bus. `{i}` is replaced with the node id at
+# startup. See snippets/rc26/air/schema/air.yaml for why there are no `types:`
+# or `instances:` here.
+
+node: can_led{i}
+protocol: 2
+
+options:
+  allocation: static
+
+limits:
+  max_frames: 16
+  max_copy_entries: 32
+  service_buffer: 0
+  service_reassembly: 1

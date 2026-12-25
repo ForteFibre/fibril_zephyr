@@ -44,6 +44,7 @@ west twister -T apps --integration
 | `app.node.miniv4_md_amt4` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-amt4` |
 | `app.node.miniv4_md_rotor8_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-rotor8`、`miniv4-adc` |
 | `app.node.miniv4_md_qdec4_adc` | `fibril_robomaster_miniv4` | `miniv4-can`、`miniv4-md-qdec4`、`miniv4-adc` |
+| `app.node.can_led_r24_v2` | `fibril_can_led_r24_v2` | `can-led-can`、`can-led-zones` |
 
 ボードはシナリオごとに `platform_allow` で書く。
 twister は `common` のリストをシナリオのリストに連結するので、`common` にボードを並べると、別のボードの snippet でもビルドを試みてしまう。
@@ -76,6 +77,7 @@ FCAN_CODEGEN_FROM_SOURCE=ON west twister -T apps --integration             # deb
 | `tests/drivers/motor/robstride_start_retry` | 起動できない CAN バスからの復帰（RobStride） | `native_sim`、`native_sim/native/64` |
 | `tests/drivers/motor/odrive` | ODrive ドライバ | `native_sim`、`native_sim/native/64` |
 | `tests/lib/motor_control` | 制御のコア（モード、PID の入力の単位、FF と摩擦、失速ブレーカ） | `native_sim`、`native_sim/native/64` |
+| `tests/lib/led_scene` | ゾーンの区間、層、設定の反映、消灯 | `native_sim`、`native_sim/native/64` |
 | `tests/lib/odrive_sequencer` | ODrive の軸の状態機械（キャリブレーション、arm、IDLE を経由するモードの切り替え、エラーからの復帰、途絶） | `native_sim`、`native_sim/native/64` |
 | `tests/lib/custom` | `lib/custom` | 制限なし |
 

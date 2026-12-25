@@ -83,6 +83,8 @@ west flash
 | `miniv4-md-rotor8` | デプロイ | RoboMaster Mini V4 | RoboMaster 8 台をそれぞれのロータ角で閉ループ制御する（CanMotorMbed の `ROBOMASTER_ENCODER`） |
 | `miniv4-md-amt4` | デプロイ | RoboMaster Mini V4 | RoboMaster 4 台を、RS485 の AMT21x（0x10、0x14、0x54、0x04）で閉ループ制御する |
 | `miniv4-adc` | デプロイ | RoboMaster Mini V4 | キャリブレーションの入力を、基板で固定の 13 ポート（CanMotorMbed の並び、トルク 8、基板の ADC 5）で足す。どの `miniv4-md-*` にも重ねられる |
+| `can-led-can` | トランスポート | CAN LED R24 V2 | 外部 CAN（FDCAN1）に直接つなぐ |
+| `can-led-zones` | デプロイ | CAN LED R24 V2 | 120 LED までのテープ 3 本に、8 ゾーンのエフェクトを描く |
 
 ボード持ち込みの動作確認には `app/` を使う。fibril_can を使わない。
 

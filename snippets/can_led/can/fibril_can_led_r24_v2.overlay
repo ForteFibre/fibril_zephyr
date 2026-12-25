@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * CAN LED R24 V2 directly on the fibril_can bus (FDCAN1, PA11/PA12). Only the
+ * transport; the zones and tapes are the deployment snippet's.
+ */
+
+#include <fibril/can-bitrate.h>
+
+/ {
+    chosen {
+        zephyr,canbus = &fdcan1;
+    };
+};
+
+&fdcan1 {
+    status = "okay";
+    bitrate = <FIBRIL_FCAN_BITRATE>;
+    bitrate-data = <FIBRIL_FCAN_BITRATE_DATA>;
+};
