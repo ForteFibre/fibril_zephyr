@@ -437,6 +437,10 @@ ROS 側は、`pc_main_interface` の driver を外し、bridge の topic を rem
 基板は表示の内容を保存しない。
 `state` の `synced` が false のゾーンには、ROS のノードが `mode` 2 で送り直す。
 
+`set` は、基板全体で 1 つずつ、応答を待ってから次を呼ぶ。
+同時に呼ぶと、要求のキューがあふれて `result` が 3（しばらくして送り直す）になるほか、応答が CAN の送信枠に入らずに失われることがある。
+失われたときは、表示が変わっていても失敗に見える。
+
 描画は専用のスレッドが 10 ms ごとに行う（`CONFIG_FIBRIL_CAN_NODE_LED_ZONE_FRAME_MS`）。
 このブロック型は FPU を有効にする。STM32G431 では、FPU が無いと描画に約 5 倍の時間がかかる。
 
