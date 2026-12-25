@@ -1,0 +1,27 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# One LED tape's output, as seen from the bus. Paired with led_tape.cpp.
+#
+# The type holds only what depends on the tape itself. What it shows is
+# LedZone's, whose segments name a tape by its instance index here.
+
+types:
+  LedTape:
+    params:
+      # LEDs in use, counted from the board. 0 means every LED the image has
+      # memory for (the devicetree's chain-length), which is also the limit.
+      length: { type: u16, default: 0 }
+
+      # Upper bound of the light output: every colour is multiplied by it.
+      # Linear light, 1 being the LED's full output.
+      max_brightness: { type: f32, default: 1.0, min: 0.0, max: 1.0 }
+
+      # Multiplier per colour (red, green, blue) in linear light, to bring the
+      # tape's white to sRGB's. 1 leaves the colour as it is.
+      gain: { type: f32, len: 3, default: [1.0, 1.0, 1.0], min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 1.0] }
+
+      # Bits below the LED's own 8 shown by dithering in time. 0 rounds. More
+      # bits make dark colours smoother and the flicker slower; on this board 4
+      # flickered visibly and 2 could not be told from 3.
+      dither: { type: u8, default: 2, min: 0, max: 4 }

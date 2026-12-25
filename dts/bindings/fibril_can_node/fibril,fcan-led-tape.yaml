@@ -1,0 +1,35 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  LED tapes exposed on the CAN bus as the schema's LedTape block type.
+
+  One node lists every tape the image drives. A LedZone segment names a tape by
+  its position here, so the order is the contract with the ROS side.
+
+    fcan_led_tape: fcan-led-tape {
+        compatible = "fibril,fcan-led-tape";
+        fcan-ns = "tape{i}";
+        tapes = <&tape0 &tape1>;
+        status = "okay";
+    };
+
+  The tapes show nothing by themselves; add a fibril,fcan-led-zone node.
+
+compatible: "fibril,fcan-led-tape"
+
+include: base.yaml
+
+properties:
+  fcan-ns:
+    type: string
+    required: true
+    description: |
+      The instance namespace on the bus. `{i}` expands to the tape's index.
+
+  tapes:
+    type: phandles
+    required: true
+    description: |
+      LED tape devices, in bus-instance order. At most
+      CONFIG_FIBRIL_CAN_NODE_LED_TAPE_MAX.

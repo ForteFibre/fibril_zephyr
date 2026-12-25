@@ -40,6 +40,8 @@ config FIBRIL_NODE_ID
 
 rsource "adc_port/Kconfig"
 rsource "can_diag/Kconfig"
+rsource "led_tape/Kconfig"
+rsource "led_zone/Kconfig"
 rsource "md_motor/Kconfig"
 rsource "odometry/Kconfig"
 rsource "odrive/Kconfig"

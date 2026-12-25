@@ -1,0 +1,42 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Zones of LEDs exposed on the CAN bus as the schema's LedZone block type.
+
+  A zone is drawn on the tapes of the fibril,fcan-led-tape node, which has to
+  be enabled too. Which LEDs belong to which zone is set over the bus; the
+  devicetree only says how many zones the image has memory for.
+
+    fcan_led_zone: fcan-led-zone {
+        compatible = "fibril,fcan-led-zone";
+        fcan-ns = "zone{i}";
+        zones = <8>;
+        overlays = <2>;
+        status = "okay";
+    };
+
+compatible: "fibril,fcan-led-zone"
+
+include: base.yaml
+
+properties:
+  fcan-ns:
+    type: string
+    required: true
+    description: |
+      The instance namespace on the bus. `{i}` expands to the zone's index.
+
+  zones:
+    type: int
+    required: true
+    description: |
+      Number of zones, at most CONFIG_FIBRIL_CAN_NODE_LED_ZONE_MAX. Each takes
+      RAM for an effect and the one it cross-fades from.
+
+  overlays:
+    type: int
+    default: 2
+    description: |
+      Number of layers above layer 0 that can be in use at the same time, over
+      all zones. Each takes about as much RAM as a zone.

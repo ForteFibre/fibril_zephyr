@@ -90,4 +90,5 @@
 0024-motor-class-si-units
 0025-runtime-device-connection
 0026-composite-encoder-and-motor
+0031-led-zone-block-types
 ```

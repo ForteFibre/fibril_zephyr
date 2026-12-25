@@ -1,0 +1,21 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+config FIBRIL_CAN_NODE_LED_TAPE
+	bool
+	default y
+	depends on DT_HAS_FIBRIL_FCAN_LED_TAPE_ENABLED
+	select LED_TAPE
+	select FIBRIL_COMMON
+	help
+	  Compiled whenever the devicetree lists the tapes, which is also what
+	  puts LedTape instances into the schema.
+
+config FIBRIL_CAN_NODE_LED_TAPE_MAX
+	int "LedTape instances to allocate for"
+	default 4
+	range 2 32
+	depends on FIBRIL_CAN_NODE_LED_TAPE
+	help
+	  The schema's max_count for LedTape. A ceiling, not a count; see
+	  FIBRIL_CAN_NODE_SOLENOID_MAX.
