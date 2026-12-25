@@ -35,8 +35,8 @@ west build -b fibril_rc26_mainair_v01 apps/node -S rc26-mainair-usb -S rc26-air
 
 | 層 | 決めるもの | 例 |
 | --- | --- | --- |
-| トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv4-can`、`miniv4-usb` |
-| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md-qdec4` |
+| トランスポート | 基板がバスに出る経路 | `rc26-mainair-usb`、`miniv4-can`、`miniv4-usb`、`can-led-can` |
+| デプロイ | ノード名、どの機能をどのピンに出すか（ID スイッチの無い基板では node_id も） | `rc26-air`、`rc26-robstride`、`rc26-odrive`、`rc26-main`、`miniv4-md-qdec4`、`can-led-zones` |
 
 RC26 MainAir には必ず USB の CAN が載り、電磁弁やエンコーダは搭載の有無が変わる。
 経路を別の層に括り出しておくと、機能の増減がデプロイ snippet 1 つの中で閉じる。
@@ -323,6 +323,8 @@ RAM の少ない基板では、デプロイ snippet の `.conf` でこれを下�
 | ブロック型 | compatible | 駆動するもの |
 | --- | --- | --- |
 | `Solenoid` | `fibril,fcan-solenoid` | GPIO の電磁弁。Service で開閉し、状態を publish する |
+| `LedTape` | `fibril,fcan-led-tape` | LED テープ 1 本の出力の設定（長さ、明るさの上限、色ごとの倍率、ディザリング） |
+| `LedZone` | `fibril,fcan-led-zone` | LED の区間をつないだゾーンにエフェクトを描く。Service で切り替え、状態を publish する |
 | `RobstrideMotor` | `fibril,fcan-robstride` | RobStride アクチュエータ。指令、feedback、診断、再ゼロ |
 | `MdMotor` | `fibril,fcan-md-motor` | エンコーダで閉ループにした電流指令のモータ。CanMotorMbed の後継 |
 | `AdcPort` | `fibril,fcan-adc-port` | `MdMotor` のキャリブレーションが見る入力。ADC のチャネルか、モータが報告する電流 |
@@ -411,6 +413,37 @@ ROS 側は、`pc_main_interface` の driver を外し、bridge の topic を rem
 ワイヤと slave には何も足していないので、`west.yml` が固定する fibril_can の版（slave の runtime）とは関係しない。
 `imu` の `frame_id` は `imu_covariance` が埋め直すので、bridge の `frame_id` の param は要らない。
 
+### LED テープ（LedTape と LedZone）
+
+`fibril::led`（fibril_common）のエフェクトを、LED テープに描く。
+この形にした理由は [ADR 0031](adr/0031-led-zone-block-types.md) にある。
+
+**ゾーン**は、テープの区間を最大 8 個つないだ、1 本の LED の列である。
+`segment/tape`、`segment/first`、`segment/count`、`segment/reverse` の同じ番目の要素が、1 つの区間を表す。
+どれも 0 のままなら、ゾーン N はテープ N の全体になる。
+
+エフェクトは service `set` で切り替える。
+`mode` は、送ったもの以外のパラメータをどうするかを選ぶ。
+
+| `mode` | 動作 | 使う場面 |
+| --- | --- | --- |
+| 0 | そのままにする | 色や `FILL` だけを変える |
+| 1 | 既定値に戻す | エフェクトを切り替える |
+| 2 | 既定値に戻し、上に重ねた層も外す（`layer` 0 だけ） | 接続した直後に、状態をそろえる |
+
+`layer` 1〜3 は、ゾーンの上に番号の順に重ねる。
+重ねられる層の数は、全ゾーンの合計で devicetree の `overlays` までである。
+
+基板は表示の内容を保存しない。
+`state` の `synced` が false のゾーンには、ROS のノードが `mode` 2 で送り直す。
+
+`set` は、基板全体で 1 つずつ、応答を待ってから次を呼ぶ。
+同時に呼ぶと、要求のキューがあふれて `result` が 3（しばらくして送り直す）になるほか、応答が CAN の送信枠に入らずに失われることがある。
+失われたときは、表示が変わっていても失敗に見える。
+
+描画は専用のスレッドが 10 ms ごとに行う（`CONFIG_FIBRIL_CAN_NODE_LED_ZONE_FRAME_MS`）。
+このブロック型は FPU を有効にする。STM32G431 では、FPU が無いと描画に約 5 倍の時間がかかる。
+
 ### CAN の健全性（can_diag）
 
 `can_diag`（`lib/fibril_can_node/can_diag/`）は、この基板が fibril_can のバスに出るのに使う CAN コントローラの健全性を、fibril_can のブロック型 `CanPortDiag` と `CanHubDiag` で出す。
@@ -463,6 +496,7 @@ RAM が足りないときは、`CONFIG_CAN_STATS=n` でエラーカウンタだ�
 - `RobstrideMotor` の `enable` は、出力が切れる前なら期限を延ばすが、切れた後は出力を戻さない。ドライバが切れる前の目標を持ったままなので、戻すと古い目標へ動く。
 - DUTY 0 は slew 制限を越えてその場で落とし、`trajectory` のフィードフォワードも捨てる。ゲイン、エンコーダ、失速ブレーカの状態は残す。
 - `RobstrideMotor` は保持中の目標を当て直さないので、`reset_encoder`、`gear_ratio`、`invert` の変更は次の指令から効く。
+- `LedZone` は、マスターが約 1 秒途絶えたら消灯する。
 - `Solenoid` は止めない。master が途絶えても、弁の状態を保持する。
 
 ### ROS から見た名前と単位

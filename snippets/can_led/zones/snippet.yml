@@ -1,0 +1,19 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# A CAN LED board driving every tape connector it has, up to 120 LEDs each, in
+# 8 zones. Layered on a transport snippet:
+#
+#   west build -b fibril_can_led_r24_v2 apps/node -S can-led-can -S can-led-zones
+#
+# Which LEDs make up a zone, and how long each tape is, are ROS parameters.
+
+name: can-led-zones
+
+append:
+  EXTRA_CONF_FILE: zones.conf
+
+boards:
+  /fibril_can_led_r24_v2.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: fibril_can_led_r24_v2.overlay

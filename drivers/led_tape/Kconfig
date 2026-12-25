@@ -1,0 +1,21 @@
+menuconfig LED_TAPE
+	bool "Addressable LED tape driver support"
+	help
+	  Enable addressable LED tape driver support
+
+if LED_TAPE
+
+config LED_TAPE_INIT_PRIORITY
+	int "LED tape driver init priority"
+	default 85
+	help
+	  LED tape driver initialization priority. It has to come after the
+	  DMA controller's.
+
+module = LED_TAPE
+module-str = led_tape
+source "subsys/logging/Kconfig.template.log_config"
+
+rsource "Kconfig.ws2812_stm32"
+
+endif # LED_TAPE

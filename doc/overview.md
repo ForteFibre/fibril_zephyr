@@ -39,7 +39,7 @@ fibril_common は ROS 2 のノードが使っているものと同じ制御器�
 `CONFIG_FIBRIL_COMMON` が立つまで何もビルドしないので、載せているだけではイメージに現れない。
 取り込みの調査結果と部品ごとの状態は [ADR 0008](adr/0008-fibril-common-integration.md) にある。
 
-fibril_common の revision は、タグではなくコミットで固定してある（現在は `8f336f4`）。Zephyr module の入口（fibril_common#69）と `-Wdouble-promotion` の修正（fibril_common#74）を含むタグが、まだ無いためである。
+fibril_common の revision は、タグではなくコミットで固定してある（現在は `55aa89a`。LED の描画エンジンを使うための仮の固定で、fibril_common#89 が main に入ったら main のコミットに替える）。Zephyr module の入口（fibril_common#69）と `-Wdouble-promotion` の修正（fibril_common#74）を含むタグが、まだ無いためである。
 これより前の版では、`CONFIG_FIBRIL_COMMON` を立てたビルドが twister の `-Werror` で止まる。
 
 CANnectivity は、本家ではなく ForteFibre の fork のコミットで固定してある（現在は `4ffbdd8`、ブランチ `backport/gs-usb-out-restart`）。
@@ -129,7 +129,7 @@ ccache は環境変数を `ccache.conf` より優先するので、利用者の�
 | `dts/bindings/` | 上記ドライバと機能の devicetree binding |
 | `dts/fibril/` | snippet の overlay が include するハードウェアの断片（基板に依存しないものと、`<board>/` の下の基板ごとのもの） |
 | `include/` | 公開ヘッダ。ドライバクラスの API はここが正本 |
-| `lib/` | out-of-tree ライブラリ。`lib/fibril_can_node/` にブロック型の実装、`lib/fcan_transport/` にバスへの繋ぎ方、`lib/motor_control/` にモータ 1 台ぶんの制御のコア、`lib/odrive_sequencer/` に ODrive の軸 1 つぶんの状態機械、`lib/node_id/` に基板の ID スイッチから node_id を読む処理 |
+| `lib/` | out-of-tree ライブラリ。`lib/fibril_can_node/` にブロック型の実装、`lib/fcan_transport/` にバスへの繋ぎ方、`lib/motor_control/` にモータ 1 台ぶんの制御のコア、`lib/odrive_sequencer/` に ODrive の軸 1 つぶんの状態機械、`lib/node_id/` に基板の ID スイッチから node_id を読む処理。LED のゾーンの描画（`include/led_scene/led_scene.hpp`）はテンプレートなので、ヘッダだけにある |
 | `samples/` | ドライバ単体および fibril_can と組み合わせたサンプル |
 | `tests/` | Twister から走る ztest |
 | `scripts/` | west の拡張コマンドと runner |
@@ -141,7 +141,7 @@ ccache は環境変数を `ccache.conf` より優先するので、利用者の�
 `apps/node/` と `lib/fibril_can_node/` は C++17 で、codegen にも `LANGUAGE CXX` を渡している。
 `lib/motor_control/` も C++17 である。fibril_common の制御器（テンプレート）を使うためで、codegen とは関係しない。
 `lib/odrive_sequencer/` は、それを使う `ODriveMotor` に合わせて C++17 で書いた。fibril_can にもドライバの実装にも依存しないので、host でテストできる。
-`drivers/`、`lib/fcan_transport/`、`app/`、`samples/`、`tests/` は C のままである（`tests/lib/motor_control/` と `tests/lib/odrive_sequencer/` だけは、試す対象に合わせて C++ で書く）。
+`drivers/`、`lib/fcan_transport/`、`app/`、`samples/`、`tests/` は C のままである（`tests/lib/motor_control/`、`tests/lib/odrive_sequencer/`、`tests/lib/led_scene/` だけは、試す対象に合わせて C++ で書く）。
 理由と、C++ 標準ライブラリに要求が付く点は [ADR 0007](adr/0007-cpp-node-implementation.md) にある。
 
 ## ドライバ

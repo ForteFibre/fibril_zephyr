@@ -1,0 +1,17 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# How a CAN LED board reaches the bus, with nothing about what it does there.
+# A deployment snippet is layered on top of it:
+#
+#   west build -b fibril_can_led_r24_v2 apps/node -S can-led-can -S can-led-zones
+
+name: can-led-can
+
+boards:
+  # A regex, not a bare name: the key is matched against
+  # "<board>/<qualifiers>", so an exact-match key never fires on a board that
+  # names its SoC.
+  /fibril_can_led_r24_v2.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: fibril_can_led_r24_v2.overlay

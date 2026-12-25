@@ -1,0 +1,73 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+#
+# A run of LEDs that shows one effect, as seen from the bus. Paired with
+# led_zone.cpp; the effects and their parameters are fibril::led's
+# (fibril_common).
+#
+# Where the zone lies is a parameter, so the bridge restores it when the board
+# restarts. What it shows is a service call, which carries the effect and its
+# parameters together so that they change in the same frame. The ROS node that
+# calls it watches `state` and sends everything again when `synced` is false.
+
+types:
+  LedZone:
+    params:
+      # The zone is segments 0, 1, ... joined end to end, up to the first with
+      # segment/count 0. With no segment, zone N is the whole of tape N, and a
+      # zone past the last tape is empty.
+      #
+      # LedTape instance the segment is on.
+      segment/tape: { type: u8, len: 8, default: [0, 0, 0, 0, 0, 0, 0, 0] }
+      # The segment's LED nearest the board. The first LED of a tape is 0.
+      segment/first: { type: u16, len: 8, default: [0, 0, 0, 0, 0, 0, 0, 0] }
+      # LEDs in the segment. What goes past the tape's length is left out.
+      segment/count: { type: u16, len: 8, default: [0, 0, 0, 0, 0, 0, 0, 0] }
+      # The zone runs towards the board along this segment.
+      segment/reverse: { type: bool, len: 8, default: [false, false, false, false, false, false, false, false] }
+      # The zone's two ends are next to each other, so effects run through.
+      ring: { type: bool, default: false }
+
+    services:
+      # 62 bytes, to fit one frame. An effect that needs more than 9
+      # parameters takes a second call with mode 0.
+      set:
+        request:
+          # 0 is the zone itself. 1 to 3 are drawn over it in order, and take
+          # one of the board's overlays.
+          layer: u8
+          # What happens to the layer's parameters before those below are set.
+          # 0: they keep their values. 1: they go back to their defaults.
+          # 2: as 1, and the zone's other layers are removed; layer 0 only.
+          mode: u8
+          # fibril::led::Effect. 255 keeps the present one.
+          effect: u8
+          # Entries of param_ids and param_values in use.
+          count: u8
+          # Cross-fade from the present look, in seconds, 0 to 60. 0 switches
+          # at once.
+          transition: f32
+          # fibril::led::Param. The unit and range of each value are in its
+          # params.hpp; a choice is sent as its number.
+          param_ids: { type: u16, len: 9 }
+          param_values: { type: f32, len: 9 }
+        response:
+          # false also when the node did not answer, with result 0.
+          success: bool
+          # 0 done, 1 a field is out of range, 2 no overlay is free, 3 busy
+          # and worth sending again. Except for 0, nothing was changed.
+          result: u8
+        ros: { type: fibril_led_msgs/srv/SetZone }
+
+    topics:
+      # 5 Hz.
+      state:
+        dir: s2m
+        period_us: 200000
+        fields:
+          # The zone was set with mode 2 since the board started or last lost
+          # the master. While false the zone is dark until it is set again.
+          synced: bool
+          # fibril::led::Effect of layer 0.
+          effect: u8
+        ros: { type: fibril_led_msgs/msg/ZoneState }

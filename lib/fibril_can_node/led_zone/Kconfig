@@ -1,0 +1,67 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+config FIBRIL_CAN_NODE_LED_ZONE
+	bool
+	default y
+	depends on DT_HAS_FIBRIL_FCAN_LED_ZONE_ENABLED
+	depends on FIBRIL_CAN_NODE_LED_TAPE
+	imply FPU
+	imply FPU_SHARING
+	help
+	  Compiled whenever the devicetree has the zones, which is also what
+	  puts LedZone instances into the schema.
+
+	  The effects are single-precision arithmetic throughout, so the FPU is
+	  turned on where the SoC has one. Shared, because the thread that polls
+	  the node uses floats too.
+
+if FIBRIL_CAN_NODE_LED_ZONE
+
+config FIBRIL_CAN_NODE_LED_ZONE_MAX
+	int "LedZone instances to allocate for"
+	default 8
+	range 2 32
+	help
+	  The schema's max_count for LedZone. A ceiling, not a count; see
+	  FIBRIL_CAN_NODE_SOLENOID_MAX.
+
+config FIBRIL_CAN_NODE_LED_ZONE_FRAME_MS
+	int "Time between drawn frames, in milliseconds"
+	default 10
+	range 5 100
+	help
+	  Drawing 300 LEDs in 7 zones takes 2.4 ms on an STM32G431 at 160 MHz,
+	  and with two overlays and every layer cross-fading 5.8 ms. When a frame
+	  takes longer than this the next one starts late, and effects keep their
+	  speed.
+
+config FIBRIL_CAN_NODE_LED_ZONE_HOLD_MS
+	int "How long the zones stay on without the master, in milliseconds"
+	default 700
+	help
+	  Counted from when the node leaves RUNNING, which is 300 ms after the
+	  master's last frame. A shorter gap leaves the zones as they were; a
+	  longer one turns them off, and the ROS side sets them again.
+
+config FIBRIL_CAN_NODE_LED_ZONE_STACK_SIZE
+	int "Stack of the drawing thread"
+	default 3584
+	help
+	  Three layers that all cross-fade took 3040 bytes on a Cortex-M4F.
+
+config FIBRIL_CAN_NODE_LED_ZONE_PRIORITY
+	int "Priority of the drawing thread"
+	default 5
+	help
+	  Has to be below the thread that polls the node, which a frame would
+	  otherwise hold up.
+
+config FIBRIL_CAN_NODE_LED_ZONE_QUEUE
+	int "Set calls held until the next frame"
+	default 4
+	range 1 32
+	help
+	  A call past this is answered busy. 68 bytes each.
+
+endif # FIBRIL_CAN_NODE_LED_ZONE

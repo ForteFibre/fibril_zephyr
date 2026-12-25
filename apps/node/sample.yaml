@@ -181,3 +181,15 @@ tests:
       - adc
     extra_args:
       - SNIPPET=miniv4-can;miniv4-md-qdec4;miniv4-adc
+
+  app.node.can_led_r24_v2:
+    platform_allow:
+      - fibril_can_led_r24_v2
+    integration_platforms:
+      - fibril_can_led_r24_v2
+    tags:
+      - fibril_can
+      - can
+      - led_tape
+    extra_args:
+      - SNIPPET=can-led-can;can-led-zones

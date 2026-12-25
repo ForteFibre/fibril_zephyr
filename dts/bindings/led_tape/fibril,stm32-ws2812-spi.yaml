@@ -1,0 +1,70 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  WS2812 LED tape driven from the MOSI pin of an STM32 SPI.
+
+  This replaces the compatible of the SoC's SPI node, because the tape takes the
+  whole peripheral: Zephyr's SPI driver must not bind to it as well.
+
+    #include <zephyr/dt-bindings/dma/stm32_dma.h>
+
+    &spi1 {
+        compatible = "fibril,stm32-ws2812-spi";
+        pinctrl-0 = <&spi1_mosi_pa7>;
+        pinctrl-names = "default";
+        dmas = <&dmamux1 0 11 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>;
+        dma-names = "tx";
+        chain-length = <60>;
+        status = "okay";
+    };
+
+    &dma1 { status = "okay"; };
+    &dmamux1 { status = "okay"; };
+
+  The SPI's kernel clock has to divide by a power of two to between 2.2 and
+  3.0 MHz, which the WS2812's bit timing is made of. Initialization fails
+  otherwise.
+
+compatible: "fibril,stm32-ws2812-spi"
+
+include: [base.yaml, pinctrl-device.yaml]
+
+properties:
+  reg:
+    required: true
+
+  clocks:
+    required: true
+
+  pinctrl-0:
+    required: true
+
+  pinctrl-names:
+    required: true
+
+  dmas:
+    required: true
+
+  dma-names:
+    required: true
+
+  chain-length:
+    type: int
+    required: true
+    description: |
+      Number of LEDs to have memory for, 6 bytes each. An application whose tape
+      is shorter lowers the length in use at run time.
+
+  reset-us:
+    type: int
+    default: 280
+    description: |
+      Low level that ends a frame, in microseconds. LEDs show a frame once the
+      line has been low this long. 280 covers the later WS2812B and its clones;
+      the first WS2812 needs only 50.
+
+  st,spi-data-width:
+    type: string
+    description: |
+      Set by the SoC's devicetree for Zephyr's SPI driver. Unused here.

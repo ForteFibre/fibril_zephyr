@@ -25,11 +25,13 @@ API リファレンスは Doxygen が別に生成する。
    drivers/robomaster
    drivers/robomaster_encoder
    drivers/robstride
+   drivers/ws2812
 
 .. toctree::
    :maxdepth: 1
    :caption: ボード
 
+   boards/fibril_can_led_r24_v2
    boards/fibril_canmotor_tourobo2023
    boards/fibril_robomaster_miniv1
    boards/fibril_robomaster_miniv3

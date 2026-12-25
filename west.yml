@@ -103,6 +103,8 @@ manifest:
       #
       # #74 の -Wdouble-promotion の修正を含む。これより前の版では、
       # CONFIG_FIBRIL_COMMON を立てたビルドが twister の -Werror で止まる。
-      revision: 8f336f4838694dc20b52f15b3385573e74af01c8
+      #
+      # LED の描画エンジン（fibril::led、#72〜#89）を含む。LedZone が使う。
+      revision: b168d2b3e528f8d2a525cceda9f492bc4f3a85ce
       url: https://github.com/ForteFibre/fibril_common.git
       path: modules/lib/fibril_common

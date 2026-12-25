@@ -1,0 +1,39 @@
+/*
+ * Copyright (c) 2026
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+    fcan_led_tape: fcan-led-tape {
+        compatible = "fibril,fcan-led-tape";
+        fcan-ns = "tape{i}";
+        /* The order of the board's connectors, 0 to 2. */
+        tapes = <&tape0 &tape1 &tape2>;
+        status = "okay";
+    };
+
+    fcan_led_zone: fcan-led-zone {
+        compatible = "fibril,fcan-led-zone";
+        fcan-ns = "zone{i}";
+        /* What fits in 32 KB of RAM beside three full tapes. */
+        zones = <8>;
+        overlays = <2>;
+        status = "okay";
+    };
+};
+
+/* 6 bytes of RAM per LED. */
+&tape0 {
+    chain-length = <120>;
+    status = "okay";
+};
+
+&tape1 {
+    chain-length = <120>;
+    status = "okay";
+};
+
+&tape2 {
+    chain-length = <120>;
+    status = "okay";
+};
