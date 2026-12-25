@@ -12,5 +12,5 @@ supported:
   - uart
   - dma
   - can
-  - spi
+  - led_tape
 vendor: fibril

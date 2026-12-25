@@ -44,7 +44,7 @@ HSI48 は、RNG のために有効にしてある。
 対応機能
 ********
 
-Twister が認識する機能は ``gpio``、``uart``、``dma``、``can``、``spi`` である。
+Twister が認識する機能は ``gpio``、``uart``、``dma``、``can``、``led_tape`` である。
 
 配線とピン
 **********
@@ -65,19 +65,22 @@ Twister が認識する機能は ``gpio``、``uart``、``dma``、``can``、``spi
      - RX=PA11、TX=PA12
      - 無効
    * - LED テープ 0
-     - ``spi1``
+     - ``tape0`` （``spi1``）
      - MOSI=PA7
      - 無効
    * - LED テープ 1
-     - ``spi2``
+     - ``tape1`` （``spi2``）
      - MOSI=PB15
      - 無効
    * - LED テープ 2
-     - ``spi3``
+     - ``tape2`` （``spi3``）
      - MOSI=PB5
      - 無効
 
 ``watchdog0`` エイリアスは ``iwdg`` を指す。
+
+LED テープの使い方は :doc:`/drivers/ws2812` にある。
+``dma1`` のチャネル 1〜3 を、テープ 0〜2 の順に使う。
 
 先行ファームウェアのピン定義には、次のピンもある。
 どれも使われておらず、極性が分からないので、devicetree には書いていない。

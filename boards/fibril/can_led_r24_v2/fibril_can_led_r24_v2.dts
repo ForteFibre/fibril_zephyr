@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Board configuration for the Fibril CAN LED R24 V2, which drives three
- * addressable LED strips. Pin assignments are taken from the mbed firmware's
+ * addressable LED tapes. Pin assignments are taken from the mbed firmware's
  * r24_v2 target, so that hardware built for that firmware works unmodified.
  */
 
@@ -42,7 +42,7 @@
 /* VCO = 24 MHz / 6 * 80 = 320 MHz. PLL_Q is the FDCAN kernel clock and lands
  * at its 80 MHz ceiling: 80 tq/bit at 1 Mbps, 16 tq/bit at 5 Mbps. PLL_R gives
  * a 160 MHz SYSCLK, from which SPI divides down to the exact 2.5 MHz (/64) the
- * strips' bit pattern is built on; 170 MHz would not.
+ * tapes' bit pattern is built on; 170 MHz would not.
  */
 &pll {
 	div-m = <6>;
@@ -77,22 +77,41 @@
 	pinctrl-names = "default";
 };
 
-/* The strips' data lines, one SPI each: only MOSI is wired. PB5 also reaches
- * SPI1, which strip 0 already uses, so strip 2 has to be SPI3.
+/* The tapes' data lines. Each takes a whole SPI for its MOSI, so the nodes are
+ * the tape driver's instead of the SPI driver's. PB5 also reaches SPI1, which
+ * tape 0 already uses, so tape 2 has to be SPI3. Left disabled; the overlay that
+ * enables one also sets its chain-length.
  */
-&spi1 {
+tape0: &spi1 {
+	compatible = "fibril,stm32-ws2812-spi";
 	pinctrl-0 = <&spi1_mosi_pa7>;
 	pinctrl-names = "default";
+	dmas = <&dmamux1 0 11 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx";
 };
 
-&spi2 {
+tape1: &spi2 {
+	compatible = "fibril,stm32-ws2812-spi";
 	pinctrl-0 = <&spi2_mosi_pb15>;
 	pinctrl-names = "default";
+	dmas = <&dmamux1 1 13 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx";
 };
 
-&spi3 {
+tape2: &spi3 {
+	compatible = "fibril,stm32-ws2812-spi";
 	pinctrl-0 = <&spi3_mosi_pb5>;
 	pinctrl-names = "default";
+	dmas = <&dmamux1 2 15 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx";
+};
+
+&dma1 {
+	status = "okay";
+};
+
+&dmamux1 {
+	status = "okay";
 };
 
 &iwdg {
